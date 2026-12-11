@@ -320,8 +320,8 @@ class Worker:
                 ch = learning.job_changes(conn, job["id"])
                 n = int(payload.get("new") or 0)
                 title = f"What I learned from {n} graded calls."
-                # A changed lesson list comes up; a review that changed nothing waits for the close brief.
-                prio = agenda.NEXT if (ch["added"] or ch["retired"]) else agenda.FYI
+                # The weekly review always comes up: it is the owner's only report on how the calls did.
+                prio = agenda.NEXT
                 body_if_empty = (f"I reviewed {n} graded calls. I added {len(ch['added'])} lessons and retired "
                                  f"{len(ch['retired'])}.")
             else:
