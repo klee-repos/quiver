@@ -208,10 +208,9 @@ cards, and the research memory.
 Use the venv interpreter (`.venv/bin/python`). On the box, run each command as the `quiver`
 user with `/etc/quiver/quiver.env` loaded ([docs/DEPLOY.md](docs/DEPLOY.md)).
 
-The chat runs on telegrammar, a private library. Its wheel is not in this repo:
-`requirements.lock.txt` names the file on the box (`/opt/quiver-vendor/`). On a laptop,
-install the same wheel from the telegrammar checkout:
-`.venv/bin/pip install --no-deps ~/dev/telegrammar/dist/telegrammar-<version>-py3-none-any.whl`.
+The chat runs on [telegrammar](https://pypi.org/project/telegrammar/). `requirements.lock.txt`
+pins its version (`telegrammar==0.2.1`), and `pip install -r requirements.lock.txt` fetches it
+from PyPI, on the box and on a laptop.
 
 `tick.py` has 23 subcommands. Each prints one JSON line.
 

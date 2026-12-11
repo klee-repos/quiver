@@ -719,22 +719,16 @@ r.ok(".gitignore: no quiver_eve lines", "quiver_eve" not in gi)
 r.ok(".gitignore: still ignores CLAUDE.md, strategy.yaml, .env",
      all(re.search(rf"^{re.escape(x)}$", gi, re.M) for x in ("CLAUDE.md", "strategy.yaml", ".env")))
 
-# --- the chat library wheel (telegrammar; not in git, quiver is a public repo) ---------------
+# --- the chat library (telegrammar, from PyPI at a pinned version) ---------------------------
 _upd = (GCP / "update.sh").read_text(encoding="utf-8")
 _sync = (GCP / "sync.sh").read_text(encoding="utf-8")
 _lock = (REPO / "requirements.lock.txt").read_text(encoding="utf-8")
-r.ok("wheel: the lock names the wheel under /opt/quiver-vendor with its sha256",
-     re.search(r"^telegrammar @ file:///opt/quiver-vendor/telegrammar-[^#]+\.whl#sha256=[0-9a-f]{64}$", _lock, re.M))
-r.ok("wheel: the lock still ends with the editable self-ref", _lock.rstrip("\n").endswith("-e ."))
-r.ok("wheel: update.sh reads the wheel line from the NEW commit, before the merge",
-     0 <= _upd.find('git_q show "$REMOTE":requirements.lock.txt') < _upd.find('git_q merge --ff-only'))
-r.ok("wheel: update.sh stops on a missing or different wheel, and names both hex values",
-     "sha256sum \"$TGM_FILE\"" in _upd and "$TGM_WANT" in _upd and "$TGM_HAVE" in _upd
-     and "Run deploy/gcp/sync.sh from the laptop first. See deploy/gcp/README." in _upd)
-r.ok("wheel: setup.sh checks the wheel before pip", 0 <= setup.find("TGM_WANT") < setup.find("pip\" install -q -r"))
-r.ok("wheel: sync.sh copies the wheel before update.sh", 0 <= _sync.rfind("\ncopy_wheel\n") < _sync.find(
-    'deploy/gcp/update.sh"'))
-r.ok("wheel: sync.sh copies over IAP", "gcloud compute scp" in _sync and "--tunnel-through-iap" in _sync)
-r.ok("wheel: deploy/gcp/README names the copy step", "--wheel-only" in (GCP / "README.md").read_text(encoding="utf-8"))
+r.ok("telegrammar: the lock pins it from the index", re.search(r"^telegrammar==[0-9][0-9.]*$", _lock, re.M))
+r.ok("telegrammar: the lock names no file or URL", "file://" not in _lock and "quiver-vendor" not in _lock)
+r.ok("telegrammar: the lock still ends with the editable self-ref", _lock.rstrip("\n").endswith("-e ."))
+r.ok("telegrammar: no deploy script copies a wheel",
+     all(x not in t for t in (_upd, _sync, setup) for x in ("quiver-vendor", "copy_wheel", "--wheel-only", "TGM_")))
+r.ok("telegrammar: update.sh reinstalls when the lock changes",
+     "requirements\\.lock\\.txt" in _upd and "pip install -q -r requirements.lock.txt" in _upd)
 
 raise SystemExit(r.done())

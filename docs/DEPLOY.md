@@ -263,11 +263,8 @@ Then run one monitor run: `sudo systemctl start quiver.service`, and check that
 untracked file (`tests/check_tracked_refs.py --rev HEAD`), pushes `main`, then runs
 `deploy/gcp/update.sh` on the box over IAP. Only committed and pushed `main` deploys.
 
-Before `update.sh`, `sync.sh` copies the chat library wheel (telegrammar) that the committed
-`requirements.lock.txt` names to `/opt/quiver-vendor/` on the box. The wheel is not in git
-(quiver is a public repo). `update.sh` stops before the merge when that file is missing or
-its sha256 differs from the lock line. `deploy/gcp/README.md` has the steps, also for a fresh
-box (`sync.sh --wheel-only`, then `setup.sh` again).
+The chat library (telegrammar) comes from PyPI at the version that `requirements.lock.txt` pins.
+`update.sh` reinstalls the lock file when it changes. `deploy/gcp/README.md` has the steps.
 
 `update.sh` holds the deploy lock `/run/quiver-deploy.lock` for its whole run:
 
