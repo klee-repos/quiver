@@ -726,8 +726,8 @@ def case_reflect():
         w2.drain()
         with led.connect() as c:
             item = agenda._item(c.execute("SELECT * FROM agenda WHERE job_id=?", (j2,)).fetchone())
-        r.eq("reflect: a review that changed nothing is fyi", (item["priority"], item["body"]),
-             (agenda.FYI, "I reviewed 5 graded calls. I added 0 lessons and retired 0."))
+        r.eq("reflect: a review that changed nothing still comes up next (2026-12-11)", (item["priority"], item["body"]),
+             (agenda.NEXT, "I reviewed 5 graded calls. I added 0 lessons and retired 0."))
         actx = ctx_for(root, "analyst", job=agent.JobState(job_id=99, kind="deep_dive"))
         r.ok("reflect: the analyst cannot curate lessons", result(tools.call(actx, "curate_lessons", {
             "ops": [{"op": "retire", "lesson_id": 1, "reason": "x", "evidence": ids}]})).get("_error", "")

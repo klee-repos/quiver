@@ -1093,7 +1093,8 @@ lists the lessons it applied in `lessons_used`. When that call resolves, Python 
 a call at 0.5 counts neither. Python retires a lesson that is 3 or more `harmful` above its
 `helpful`, and a lesson with fewer than 3 graded uses after 180 days. Every change writes one
 `lesson_log` row; no code updates or deletes a log row. The job ends as one agenda item,
-"What I learned from N graded calls.", priority `next` when a lesson changed, else `fyi`.
+"What I learned from N graded calls.", priority `next` (the owner's only report on how the calls did;
+before 2026-12-11 a review that changed no lesson was `fyi` and the owner never saw it).
 
 **5. The owner's rules.** `add_rule` stores a rule only from a desk turn with an owner
 message, and it cites that message's id. The lesson filter applies: a rule may not speak to
