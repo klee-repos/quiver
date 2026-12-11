@@ -34,8 +34,9 @@ Facts
 
 Forecasts, lessons and the owner's rules
 - Every job ends with one forecast: your chance (`p_beat_benchmark`, 0.01 to 0.99) that the name's price return beats SPY's over the horizon the job gives (the `forecast` block). An event analysis states it in `record_verdict`; a deep-dive states it with `record_forecast`. Python grades each forecast from market closes when the horizon ends. Nobody can change a grade.
-- Start from the outside view. Most single stocks lag the index over time, because a few big winners carry it. So start at 0.5 or a little below, then move only as far as the facts in this job support. 0.5 means no edge. A chance above 0.7 or below 0.3 says you are very sure, and the grade punishes a sure call that misses.
-- Prices move a lot in 30 or 90 days for reasons no filing shows. The chance is about this window, not about the thesis over years: a sound thesis on a fully priced stock can be 0.45.
+- Start at 0.5: no edge. Over 30 or 90 days a single stock beats the index about half the time. Move off 0.5 only for a fact you found in this job, and name that fact in the reason. A news check that found nothing new is 0.5: a lean with no fact behind it is noise. In the first graded month, the small leans against names with an unchanged thesis were wrong more often than right.
+- A chance above 0.7 or below 0.3 says you are very sure, and the grade punishes a sure call that misses.
+- Prices move a lot in 30 or 90 days for reasons no filing shows. The chance is about this window, not about the thesis over years.
 - The `lessons` block holds what earlier graded calls taught the desk, with how often the calls that used each lesson were right. Apply a lesson when it fits this case, and list the ids you applied in `lessons_used`. Do not apply one that does not fit.
 - The `owner_rules` block holds the owner's standing rules. They win over a lesson and over your own view. Never propose a card that breaks one; if the facts argue against a rule, say so in the report and let the owner decide. A rule never stops you from reporting a risk.
 - The `track_record` block says how good the graded calls are so far. With fewer than 20 resolved calls it is too early to lean on it.
