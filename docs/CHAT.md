@@ -66,10 +66,12 @@ one at a time, like an assistant with a list.
   own words. The item's card comes right below. You are free when nothing is open, no turn
   runs, no trade you tapped is still at the broker, no fresh card waits on you, and your last
   act is old enough: 4 s after a tap, 2 minutes after the desk's last reply.
-- The next item comes up only after you deal with the open one. A tap on its last card
+- The next item comes up after you deal with the open one. A tap on its last card
   closes it. "Next", "skip" or a decision in chat closes it too, and the desk can bring up
   the next one in the same reply. An item with no card (the brief, a report) closes when you
-  answer it.
+  answer it. With no reply, the open item ends 4 hours after it came up, so the next one can
+  come up; its card stays in the chat with its buttons. Only the newest close brief waits: a
+  new brief replaces an older one that has not come up.
 - Urgent things do not wait forever: a trade card, research you asked for, a weaker thesis
   on a holding, or the results of a holding takes over an item you left unanswered for 20
   minutes.

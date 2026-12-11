@@ -12,6 +12,7 @@ Run: .venv/bin/python tests/test_desk_agenda.py
 from __future__ import annotations
 
 import sqlite3
+from datetime import timedelta
 import sys
 from pathlib import Path
 
@@ -309,9 +310,47 @@ def case_review_fixes():
             r.eq("pending_cards: the pending ones", agenda.pending_cards(c, agenda.get(c, live)), [p_live])
 
 
+def case_line_never_stops():
+    """The line moves when the owner is away (2026-12-11): an open item ends OPEN_NO_CARD_H
+    hours after it came up; its cards stay. A waiting brief drops when a newer brief exists."""
+    h = agenda.OPEN_NO_CARD_H
+    with temp_root() as root:
+        with root.led().connect() as c:
+            b1 = agenda.add(c, kind="brief", priority=agenda.NEXT, title="Brief 1.", body="b", now=T0)
+            b2 = agenda.add(c, kind="brief", priority=agenda.NEXT, title="Brief 2.", body="b", now=T1)
+            rep = agenda.add(c, kind="report", priority=agenda.NEXT, title="NVDA.", body="b", now=T1)
+            r.eq("brief: an older waiting brief drops", (agenda.refresh(c, T1), agenda.get(c, b1)["status"]),
+                 ([(b1, "dropped")], "dropped"))
+            r.eq("brief: the reason names the newer brief", agenda.get(c, b1)["close_reason"],
+                 "a newer close brief replaced it")
+            r.eq("open: the newest brief comes up", agenda.take_next(c, T1)["id"], b2)
+            before = store.iso(store.parse_ts(T1) + timedelta(hours=h) - timedelta(minutes=1))
+            after = store.iso(store.parse_ts(T1) + timedelta(hours=h))
+            r.eq("open: an unanswered item stays before the limit", (agenda.take_next(c, before),
+                 agenda.get(c, b2)["status"]), (None, "open"))
+            r.eq("open: at the limit it ends and the next comes up", agenda.take_next(c, after)["id"], rep)
+            r.eq("open: the ended item is done", agenda.get(c, b2)["status"], "done")
+            p_sent = prop(c, kind="trade", tg=951, expires="2026-08-07T20:00:00Z")
+            p_unsent = prop(c, kind="trade", expires="2026-08-07T20:00:00Z")
+            agenda.close(c, rep, reason="x", now=after)
+            a = agenda.add(c, kind="drift", priority=agenda.NOW, title="Drift.", body="b", now=after,
+                           proposal_ids=[p_sent])
+            agenda.take_next(c, after)
+            later = store.iso(store.parse_ts(after) + timedelta(hours=h))
+            agenda.refresh(c, later)
+            r.eq("cards: an item whose card is in the chat ends; the card stays pending",
+                 (agenda.get(c, a)["status"], c.execute("SELECT state FROM proposals WHERE id=?",
+                                                        (p_sent,)).fetchone()[0]), ("done", "pending"))
+            u = agenda.add(c, kind="drift", priority=agenda.NOW, title="Drift 2.", body="b", now=later,
+                           proposal_ids=[p_unsent])
+            agenda.take_next(c, later)
+            agenda.refresh(c, store.iso(store.parse_ts(later) + timedelta(hours=h)))
+            r.eq("cards: an item with a card not in the chat stays open", agenda.get(c, u)["status"], "open")
+
+
 def main() -> int:
     for case in (case_order_and_one_open, case_job_draft, case_priority, case_promise_read, case_refresh,
-                 case_defer_and_hold, case_view_and_text, case_review_fixes):
+                 case_defer_and_hold, case_view_and_text, case_review_fixes, case_line_never_stops):
         try:
             case()
         except Exception as e:  # noqa: BLE001 — one broken case must not hide the others
