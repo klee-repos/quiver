@@ -625,13 +625,14 @@ def case_tap_order():
             r.eq("tap_order: the refusal text is the result", a2[0].get("text") if a2 else None, results[-1]["answer"])
             r.eq("tap_order: the second tap's text", results[-1]["answer"], "Already approved")
             r.eq("tap_order: still one execute job", len(rows(w, "SELECT id FROM broker_jobs WHERE kind='execute'")), 1)
-            # A stranger's tap: telegrammar drops it before on_tap (tap_authorised).
+            # A stranger's tap: telegrammar answers it with no text (the spinner stops) and
+            # drops it before on_tap (tap_authorised), so no approval code runs.
             n_calls = len(results)
             fresh_poll(w)
             tap(w, prop, "a", uid=STRANGER, qid="q3")
             poll(w)
-            r.eq("tap_order: a stranger's tap gets no answer and reaches no approval code",
-                 (answers(w, "q3"), len(results)), ([], n_calls))
+            r.eq("tap_order: a stranger's tap gets an empty answer and reaches no approval code",
+                 (answers(w, "q3"), len(results)), ([{"callback_query_id": "q3"}], n_calls))
         finally:
             approvals.handle_tap, tgchat.Tap.answer, outbox.Outbox.set_buttons = real_tap, real_answer, real_label
 
