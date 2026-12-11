@@ -3,8 +3,10 @@
 No background process sends its own news to the owner. The analyst (a report and its
 cards), the drift step (a trade card) and the close brief each put one item here. The chat
 bridge brings up one item at a time in a desk turn, and sends the item's cards after the
-desk's messages. The next item comes up only after the owner deals with the open one: a tap
-that decides its last pending card, or a reply after which the desk calls ``close_item``.
+desk's messages. The next item comes up after the owner deals with the open one (a tap
+that decides its last pending card, or a reply after which the desk calls ``close_item``), or
+``OPEN_NO_CARD_H`` hours after the open one came up with no reply. An owner who is away still
+gets each item while it is news; its cards stay in the chat with their buttons.
 
 Item states: ``draft`` (its job still runs), ``waiting``, ``open`` (brought up; a unique
 index allows one), ``done`` and ``dropped``. A ``NOW`` (0) item comes up before a ``NEXT``
@@ -36,6 +38,7 @@ NOW, NEXT, FYI = 0, 1, 2
 PRIORITY_TEXT = {NOW: "now", NEXT: "next", FYI: "fyi"}
 HOLD_KEY = "agenda_hold_until"
 PRESENTED_KEY = "agenda_presented"     # the id of the open item the owner has seen
+OPEN_NO_CARD_H = 4                     # an open item ends after this long with no reply (its cards stay)
 BODY_MAX = 4000
 TITLE_MAX = 300
 # A proposal state that the owner set (or the broker set after an Approve).
@@ -266,9 +269,22 @@ def refresh(conn, now: str) -> list:
     owner decided, ends ``done``. A waiting item whose cards expired, were replaced or were
     withdrawn before it came up keeps its report: the cards leave the item, a note says what
     happened to them, and a ``now`` item becomes ``next`` (its trade is gone). A waiting drift
-    item has nothing left to say and ends ``dropped``. An item with no card stays as it is.
+    item has nothing left to say and ends ``dropped``. A waiting brief ends ``dropped`` when a
+    newer brief exists: the owner needs the newest one. Another waiting item with no card stays
+    as it is. An open item ends ``done`` ``OPEN_NO_CARD_H`` hours after it came up when each of its
+    pending cards is in the chat: the owner has the item and its buttons there, and the line
+    must not stop until the owner replies. A card stays open until a tap or its expiry.
     Returns ``[(item id, status)]``."""
     out = []
+    for (iid,) in conn.execute("SELECT a.id FROM agenda a WHERE a.kind='brief' AND a.status='waiting' AND EXISTS "
+                               "(SELECT 1 FROM agenda b WHERE b.kind='brief' AND b.id > a.id)").fetchall():
+        close(conn, iid, reason="a newer close brief replaced it", now=now, status="dropped")
+        out.append((iid, "dropped"))
+    op = open_item(conn)
+    since = store.parse_ts(op["opened_at"]) if op else None
+    if since and store.parse_ts(now) - since >= timedelta(hours=OPEN_NO_CARD_H) and not unsent_cards(conn, op):
+        close(conn, op["id"], reason=f"no reply in {OPEN_NO_CARD_H} h; its cards stay in the chat", now=now)
+        out.append((op["id"], "done"))
     for it in _items(conn, "SELECT * FROM agenda WHERE status IN ('waiting','open') AND proposal_ids != '[]'"):
         props = _proposals(conn, it["proposal_ids"])
         states = [props[p]["state"] if p in props else "missing" for p in it["proposal_ids"]]

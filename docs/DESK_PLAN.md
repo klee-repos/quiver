@@ -65,8 +65,8 @@ it builds a proposal. No event, no proposal.
 
 **One thing at a time.** Background work never blasts you. The analyst's reports and cards,
 the drift check and the close brief wait on the agenda (§4.8). The desk brings up one item,
-in its own words, with its card below. The next item comes up only after you deal with the
-one in front of you. A news check that changes nothing is not brought up; the close brief
+in its own words, with its card below. The next item comes up after you deal with the one
+in front of you, or 4 hours after it came up with no reply (its card stays in the chat). A news check that changes nothing is not brought up; the close brief
 covers it.
 
 **Nothing trades without your tap.** A trade proposal shows the exact orders, the dollars,
@@ -434,7 +434,11 @@ Each background process sent the moment it finished. The agenda replaces that.
    pending card (the brief, a report) closes after a turn in which the owner wrote after it came
    up: it needed no decision. A `now` item takes over an open `next` item that the owner left
    unanswered for `AGENDA_PREEMPT_S` (20 min): the open item goes back in line (its card stays in
-   the chat) or, with no pending card, ends `done`.
+   the chat) or, with no pending card, ends `done`. An open item also ends `done`
+   `OPEN_NO_CARD_H` (4) hours after it came up with no reply, when each of its pending cards is in
+   the chat; the cards stay open with their buttons (`agenda.refresh`, 2026-12-11). A waiting
+   brief drops when a newer brief exists. Before this rule, an unanswered brief stopped the line
+   for days while the owner was away, and old briefs piled up.
 6. **Later and hold.** `defer_item(item, hours 1-72)` puts an item back in line with a
    `not_before` time. `hold_agenda(hours 0-24)` stops all items from coming up by themselves
    until then (0 lifts it; `bring_up_next` lifts it too).
