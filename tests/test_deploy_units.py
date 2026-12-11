@@ -283,7 +283,7 @@ r.eq("healthcheck: core modules", hc.CORE_MODULES,
      ("lib.sizing", "lib.portfolio", "lib.goal", "lib.universe", "lib.runlock", "lib.strategy"))
 r.eq("healthcheck: runners", set(hc.RUNNERS),
      {"run_monitor", "run_worker", "run_broker", "broker_guard", "chat_bridge"})
-r.eq("healthcheck: third-party modules", set(hc.THIRD_PARTY), {"claude_agent_sdk", "bs4", "lxml"})
+r.eq("healthcheck: third-party modules", set(hc.THIRD_PARTY), {"claude_agent_sdk", "bs4", "lxml", "telegrammar"})
 on_disk = {"lib.desk." + p.stem for p in (REPO / "lib" / "desk").glob("*.py") if p.stem != "__init__"}
 r.ok("healthcheck: every lib/desk module is imported", on_disk <= set(hc._desk_modules()),
      sorted(on_disk - set(hc._desk_modules())))
@@ -291,10 +291,10 @@ r.eq("healthcheck: the required env keys", set(hc.REQUIRED_ENV),
      {"CLAUDE_CODE_OAUTH_TOKEN", "RH_ACCOUNT_NUMBER", "TELEGRAM_BOT_TOKEN",
       "TELEGRAM_ALLOWED_CHAT_IDS", "SEC_USER_AGENT"})
 r.eq("healthcheck: offline check names", [n for n, _ in hc.OFFLINE],
-     ["config", "market", "ledger", "fts5", "imports", "sdk", "claude_bin", "guard_selftest",
+     ["config", "market", "ledger", "fts5", "imports", "sdk", "telegrammar", "claude_bin", "guard_selftest",
       "fts_integrity", "env", "dirs", "runbooks"])
 r.eq("healthcheck: live check names", list(hc.LIVE_ORDER),
-     ["units", "walls", "ledger_live", "desk_auth", "desk_no_broker", "desk_tools", "robinhood",
+     ["units", "walls", "ledger_live", "desk_auth", "desk_no_broker", "desk_tools", "chat_tools", "robinhood",
       "edgar", "telegram", "alphavantage"])
 r.eq("healthcheck: every live check has a function", set(hc.LIVE_ORDER), {n for n, _ in hc.LIVE})
 r.eq("healthcheck: desk_tools runs last (it scrubs os.environ)", hc.LIVE[-1][0], "desk_tools")
@@ -718,5 +718,23 @@ gi = (REPO / ".gitignore").read_text(encoding="utf-8")
 r.ok(".gitignore: no quiver_eve lines", "quiver_eve" not in gi)
 r.ok(".gitignore: still ignores CLAUDE.md, strategy.yaml, .env",
      all(re.search(rf"^{re.escape(x)}$", gi, re.M) for x in ("CLAUDE.md", "strategy.yaml", ".env")))
+
+# --- the chat library wheel (telegrammar; not in git, quiver is a public repo) ---------------
+_upd = (GCP / "update.sh").read_text(encoding="utf-8")
+_sync = (GCP / "sync.sh").read_text(encoding="utf-8")
+_lock = (REPO / "requirements.lock.txt").read_text(encoding="utf-8")
+r.ok("wheel: the lock names the wheel under /opt/quiver-vendor with its sha256",
+     re.search(r"^telegrammar @ file:///opt/quiver-vendor/telegrammar-[^#]+\.whl#sha256=[0-9a-f]{64}$", _lock, re.M))
+r.ok("wheel: the lock still ends with the editable self-ref", _lock.rstrip("\n").endswith("-e ."))
+r.ok("wheel: update.sh reads the wheel line from the NEW commit, before the merge",
+     0 <= _upd.find('git_q show "$REMOTE":requirements.lock.txt') < _upd.find('git_q merge --ff-only'))
+r.ok("wheel: update.sh stops on a missing or different wheel, and names both hex values",
+     "sha256sum \"$TGM_FILE\"" in _upd and "$TGM_WANT" in _upd and "$TGM_HAVE" in _upd
+     and "Run deploy/gcp/sync.sh from the laptop first. See deploy/gcp/README." in _upd)
+r.ok("wheel: setup.sh checks the wheel before pip", 0 <= setup.find("TGM_WANT") < setup.find("pip\" install -q -r"))
+r.ok("wheel: sync.sh copies the wheel before update.sh", 0 <= _sync.rfind("\ncopy_wheel\n") < _sync.find(
+    'deploy/gcp/update.sh"'))
+r.ok("wheel: sync.sh copies over IAP", "gcloud compute scp" in _sync and "--tunnel-through-iap" in _sync)
+r.ok("wheel: deploy/gcp/README names the copy step", "--wheel-only" in (GCP / "README.md").read_text(encoding="utf-8"))
 
 raise SystemExit(r.done())

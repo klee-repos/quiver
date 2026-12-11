@@ -263,6 +263,12 @@ Then run one monitor run: `sudo systemctl start quiver.service`, and check that
 untracked file (`tests/check_tracked_refs.py --rev HEAD`), pushes `main`, then runs
 `deploy/gcp/update.sh` on the box over IAP. Only committed and pushed `main` deploys.
 
+Before `update.sh`, `sync.sh` copies the chat library wheel (telegrammar) that the committed
+`requirements.lock.txt` names to `/opt/quiver-vendor/` on the box. The wheel is not in git
+(quiver is a public repo). `update.sh` stops before the merge when that file is missing or
+its sha256 differs from the lock line. `deploy/gcp/README.md` has the steps, also for a fresh
+box (`sync.sh --wheel-only`, then `setup.sh` again).
+
 `update.sh` holds the deploy lock `/run/quiver-deploy.lock` for its whole run:
 
 - `[0/6]` It stops `quiver-broker.path` and waits until `quiver-broker.service` is inactive.
@@ -314,6 +320,22 @@ an error. ALWAYS run `terraform plan` and confirm that no instance is replaced b
 `apply`. A secret IAM binding made by hand with `gcloud` must be imported
 (`terraform import`), or `terraform plan` does not say "No changes".
 
+## Roll back the chat to the pre-telegrammar bridge
+
+The telegrammar chat marks an owner message delivered (`chat_messages.delivered_to_session`)
+only after its turn. The old bridge reads every undelivered owner row as new. Before you
+deploy a revert of the telegrammar migration, mark the old rows so the old bridge does not
+answer them again:
+
+1. Box: `sudo systemctl stop quiver-chat.service`.
+2. Box: `sudo -u quiver sqlite3 /opt/quiver/state/ledger.db "UPDATE chat_messages SET
+   delivered_to_session=1 WHERE delivered_to_session=0 AND created_at < '<now minus 1 day,
+   as YYYY-MM-DDTHH:MM:SSZ>';"` (1 day is `BACKLOG_S` in `chat_bridge.py`).
+3. Laptop: `git revert --no-edit <migration commit>`, then `./deploy/gcp/sync.sh`.
+
+`state/chat/chat.db` stays on disk; the old bridge does not read
+it.
+
 ## Resize the box
 
 A `machine_type` change is an in-place stop, resize, and start
@@ -333,8 +355,8 @@ changes". On boot, the startup script starts `quiver.timer`, and the enabled uni
 
 ## Sizing
 
-The box is `e2-medium` (4 GiB). The desk session stays resident in `quiver-chat`, so a
-reaction lands fast. An Opus analyst run and a broker run can overlap with it. The Agent SDK
+The box is `e2-medium` (4 GiB). `quiver-chat` starts one `claude -p` process per desk turn
+(telegrammar). An Opus analyst run and a broker run can overlap with it. The Agent SDK
 hosting guide plans about 1 GiB per agent process. Three Claude processes do not fit in
 2 GiB (`e2-small`).
 

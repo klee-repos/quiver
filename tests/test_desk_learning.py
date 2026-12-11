@@ -432,19 +432,21 @@ def case_rules():
             learning.add_lesson(c, scope="analyst", text="Read the cash flow statement before you trust the margin.",
                                 evidence=evidence, now_iso=store.now_iso())
         rt, sec = runtime(root)
-        br = chat_bridge.Bridge(runtime=rt, secrets=agent.Secrets(telegram_bot_token="x", telegram_allowed_chat_ids=OWNER),
-                                led=led, transport=Transport())
-        text = br.build_input([{"tg_message_id": 1, "created_at": store.now_iso(), "text": "hi"}], [])
+        chat = chat_bridge.build(rt, agent.Secrets(telegram_bot_token="x", telegram_allowed_chat_ids=OWNER),
+                                 telegram=None, dry=True, led=led, transport=Transport(),
+                                 state_dir=root.path / "state" / "chat")
+        text = chat.prompt(["hi"], message_ids=[1])
         r.ok("rules: the turn input holds the rule, escaped", f"[rule {rid}, BOT] Keep BOT at 5% &lt;always&gt;." in text, text)
         r.ok("rules: the turn input holds the desk lesson", "plain words before the card" in text, text)
         r.ok("rules: the turn input leaves the analyst lesson out", "cash flow statement" not in text, text)
-        r.ok("rules: the rules come before the owner message", text.index("<owner_rules>") < text.index("<owner "), text)
+        r.ok("rules: the rules come before the owner message",
+             text.index("<owner_rules>") < text.index("The owner's new message:"), text)
         gone = result(tools.call(dctx, "retire_rule", {"rule_id": rid, "reason": "the owner changed it"}))
         r.eq("rules: retire_rule", gone, {"rule_id": rid, "retired": True})
         r.ok("rules: Python tells the owner the rule was dropped",
              any(f"I dropped rule {rid}" in p["text"] for m, p in dctx.transport.calls if m == "sendMessage"))
         r.ok("rules: a retired rule leaves the turn input",
-             "Keep BOT" not in br.build_input([{"tg_message_id": 2, "created_at": store.now_iso(), "text": "x"}], []))
+             "Keep BOT" not in chat.prompt(["x"], message_ids=[2]))
         with led.connect() as c:
             lid = c.execute("SELECT id FROM lessons WHERE scope='desk'").fetchone()[0]
         refused = result(tools.call(quiet, "retire_lesson", {"lesson_id": lid}))

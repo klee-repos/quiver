@@ -1729,11 +1729,16 @@ check_true("runlock: holder_id is <boot_id>:<pid>", _runlock.holder_id(42).endsw
 import deploy.runner.healthcheck as _hc  # noqa: E402
 
 check("healthcheck: the offline check list (§15.5)", [n for n, _f in _hc.OFFLINE],
-      ["config", "market", "ledger", "fts5", "imports", "sdk", "claude_bin", "guard_selftest",
+      ["config", "market", "ledger", "fts5", "imports", "sdk", "telegrammar", "claude_bin", "guard_selftest",
        "fts_integrity", "env", "dirs", "runbooks"])
 check("healthcheck: the core import list (§15.5 step 4)", list(_hc.CORE_MODULES),
       ["lib.sizing", "lib.portfolio", "lib.goal", "lib.universe", "lib.runlock", "lib.strategy"])
-check("healthcheck: the third-party import list", list(_hc.THIRD_PARTY), ["claude_agent_sdk", "bs4", "lxml"])
+check("healthcheck: the third-party import list", list(_hc.THIRD_PARTY),
+      ["claude_agent_sdk", "bs4", "lxml", "telegrammar"])
+check("healthcheck: the lock line names the telegrammar version",
+      _hc.lock_telegrammar((_REPO / "requirements.lock.txt").read_text(encoding="utf-8")),
+      __import__("importlib.metadata").metadata.version("telegrammar"))
+check("healthcheck: a lock with no telegrammar line names no version", _hc.lock_telegrammar("httpx==0.28.1\n-e .\n"), None)
 check("healthcheck: the runner import list", list(_hc.RUNNERS),
       ["run_monitor", "run_worker", "run_broker", "broker_guard", "chat_bridge"])
 check("healthcheck: the runbook list (§15.5 step 8)", list(_hc.RUNBOOKS),

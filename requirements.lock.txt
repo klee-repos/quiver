@@ -59,4 +59,5 @@ urllib3==2.7.0
 uvicorn==0.54.0
 websockets==16.0
 yfinance==1.4.1
+telegrammar @ file:///opt/quiver-vendor/telegrammar-0.2.0-py3-none-any.whl#sha256=83f7233633130f9b5e4f0e50877dd1a525532f0a9139da15e35586882ec54149
 -e .

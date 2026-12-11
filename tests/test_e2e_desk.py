@@ -22,7 +22,6 @@ Run: ``.venv/bin/python tests/test_e2e_desk.py``. It prints ``N passed, M failed
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import json
 import os
@@ -356,24 +355,17 @@ class BrokerScript:
         return 0, "\n".join(json.dumps(s) for s in stream), ""
 
 
-class FakeClient:
-    """The SDK client of the bridge (no CLI): records the prompt, answers nothing."""
+class FakeRuntime:
+    """The model of the chat (no CLI): records the prompt, answers nothing."""
 
     def __init__(self):
         self.prompts = []
+        self.timeout_s = 600
 
-    async def query(self, prompt):
+    def turn(self, prompt, server, serve, stopping=lambda: False, interim=None):
+        from telegrammar.runtime import TurnResult
         self.prompts.append(prompt)
-
-    async def receive_response(self):
-        if False:  # pragma: no cover - an empty async generator
-            yield None
-
-    async def interrupt(self):
-        return None
-
-    async def disconnect(self):
-        return None
+        return TurnResult(text="")
 
 
 # --- the analyst script ------------------------------------------------------------
@@ -673,29 +665,20 @@ def flow(r: Results, root, clk: FakeClock) -> None:
          (one(led, "SELECT COUNT(*) FROM chat_messages WHERE source IN ('analyst','proposal')"),
           [p for p in tp.sends() if p.get("reply_markup")]), (0, []))
 
-    # The bridge (no CLI): the agenda turn, the tap path and, at step 13, the turn input.
-    fclient = FakeClient()
-
-    async def factory(options):
-        return fclient
-
-    async def qpick(text):
-        return "\U0001F44D"
-    bridge = chat_bridge.Bridge(runtime=rt, secrets=sec_obj, led=led, transport=tp, client_factory=factory,
-                                quick_pick=qpick)
+    # The chat (no CLI, no Telegram): the agenda turn, the tap path and, at step 13, the turn
+    # input. ``chat_bridge.build`` makes the real Chat and DeskTools; the model is FakeRuntime.
+    from telegrammar import Incoming
+    from telegrammar.chat import Tap
+    fclient = FakeRuntime()
+    chat = chat_bridge.build(rt, sec_obj, telegram=None, led=led, transport=tp, agent_runtime=fclient,
+                             state_dir=root.path / "state" / "chat", react_model="off",
+                             wall=lambda: clk.now.timestamp())
+    dtools = chat.tools
 
     def present():
-        """One agenda turn (the owner has been quiet): the bridge opens the next item."""
-        bridge.last_owner_at = bridge.last_tap_at = bridge.last_owner_turn_end = None
-
-        async def go():
-            await bridge.maybe_turn()
-            if bridge.turn_task is not None:
-                await bridge.turn_task
-            for t in [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]:
-                t.cancel()
-        asyncio.run(go())
-
+        """One agenda turn (the owner has been quiet): the chat opens the next item."""
+        dtools.last_owner_at = dtools.last_tap_at = dtools.last_owner_turn_end = None
+        chat._bring_up()
     # ------------------------------------------------------------------ step 5: the card
     before5 = len(tp.calls)
     present()
@@ -718,18 +701,18 @@ def flow(r: Results, root, clk: FakeClock) -> None:
     r.eq("5 tg_message_id stored (the card's message id)", (prop1["tg_message_id"], str(prop1["tg_chat_id"])),
          (901 + card_ix if card_ix is not None else None, OWNER))
 
-    def tap(prop, action="a", qid="q1"):
-        cbq = {"id": qid, "from": {"id": int(OWNER), "is_bot": False, "first_name": "Kevin"},
-               "message": {"message_id": prop["tg_message_id"], "chat": {"id": int(OWNER), "type": "private"}},
-               "chat_instance": "1", "data": f"p:{prop['id']}:{prop['nonce']}:{action}"}
-        before = len(tp.calls)
+    class FakeTap(Tap):
+        """A tap whose answer is kept (the chat has no Telegram here)."""
+        def answer(self, text="", alert=False):
+            self.got = {"answer": text, "alert": alert}
 
-        async def go():
-            res = await bridge.handle_tap(cbq, offline=False)
-            for t in [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]:
-                t.cancel()
-            return res
-        return asyncio.run(go()), tp.calls[before:]
+    def tap(prop, action="a", qid="q1"):
+        before = len(tp.calls)
+        t = FakeTap(chat_id=OWNER, message_id=prop["tg_message_id"], data=f"p:{prop['id']}:{prop['nonce']}:{action}",
+                    callback_id=qid, from_id=OWNER)
+        dtools.on_tap(t.data, t)
+        got = getattr(t, "got", {})
+        return {"answer": got.get("answer"), "ok": got.get("answer") == "Approved"}, tp.calls[before:]
 
     # ------------------------------------------------------------------ step 6 (10:50)
     clk.set("2026-08-05T14:50:00Z")
@@ -741,8 +724,7 @@ def flow(r: Results, root, clk: FakeClock) -> None:
     r.ok("6 broker trigger touched", (trig / "broker").exists())
     sent6 = [p["text"] for m, p in calls6 if m == "sendMessage"]
     r.eq("6 the tap message", sent6, ["On it. Checking the price now."])
-    r.ok("6 the callback answer", any(m == "answerCallbackQuery" and p.get("text") == "Approved" for m, p in calls6),
-         calls6)
+    r.eq("6 the callback answer", res6.get("answer"), "Approved")
     r.eq("6 the tap on its last card closes item 1", one(led, "SELECT status FROM agenda WHERE id=1"), "done")
 
     # ------------------------------------------------------------------ step 7: requote
@@ -877,15 +859,17 @@ def flow(r: Results, root, clk: FakeClock) -> None:
 
     # ------------------------------------------------------------------ step 13: the desk turn
     clk.set("2026-08-05T15:00:00Z")
-    msg = {"message_id": 501, "date": int(clk.now.timestamp()), "text": "How did the ANET buy go?",
-           "chat": {"id": int(OWNER), "type": "private"}, "from": {"id": int(OWNER), "is_bot": False}}
-    asyncio.run(bridge.handle_message(msg))
-    owners = bridge.pending_owner()
-    updates = bridge.desk_updates()
-    prompt = bridge.build_input(owners, updates)
+    with led.connect() as c:
+        store.insert_owner_message(c, chat_id=OWNER, tg_message_id=501, text="How did the ANET buy go?",
+                                   created_at=store.now_iso())
+    updates = dtools.desk_updates()
+    chat.turn(Incoming(OWNER, ["How did the ANET buy go?"], message_ids=[501]))
+    prompt = fclient.prompts[-1] if fclient.prompts else ""
     lines = prompt.splitlines()
-    r.ok("13 desk_updates opens the input", lines and lines[0].startswith('<desk_updates since="'), lines[:1])
-    body = lines[1:lines.index("</desk_updates>")] if "</desk_updates>" in lines else []
+    top = next((i for i, ln in enumerate(lines) if ln.startswith('<desk_updates since="')), None)
+    r.ok("13 desk_updates is in the input", top is not None, lines[:12])
+    top = top or 0
+    body = lines[top + 1:lines.index("</desk_updates>")] if "</desk_updates>" in lines else []
     r.eq("13 one line per update, in id order", len(body), len(updates))
     r.eq("13 update ids ascend", [u["id"] for u in updates], sorted(u["id"] for u in updates))
     srcs = []
@@ -900,9 +884,7 @@ def flow(r: Results, root, clk: FakeClock) -> None:
     r.ok("13 lines carry the source", all(f"· {u['source']}]" in ln for u, ln in zip(updates, body)), body[:3])
     esc = [ln for ln in body if "&lt;12%" in ln]
     r.ok("13 '<' in an update is escaped", esc and "<12%" not in prompt, [ln for ln in body if "12%" in ln])
-    r.ok("13 the owner tag", lines[-1].startswith('<owner message_id="501"'), lines[-1:])
-    asyncio.run(bridge.run_turn())
-    r.eq("13 the turn input is build_input", fclient.prompts[-1:], [prompt])
+    r.ok("13 the owner message ends the input", lines[-1:] == ["[message_id 501] How did the ANET buy go?"], lines[-1:])
     r.eq("13 all updates delivered after", one(led, "SELECT COUNT(*) FROM chat_messages WHERE role='desk' AND "
                                                 "source != 'chat' AND delivered_to_session=0"), 0)
     r.eq("13 the owner message delivered", one(led, "SELECT delivered_to_session FROM chat_messages WHERE "
@@ -967,6 +949,7 @@ def flow(r: Results, root, clk: FakeClock) -> None:
     tg_methods = sorted({m for m, _ in tp.calls})
     r.ok("15 Telegram methods used", set(tg_methods) <= {"sendMessage", "editMessageReplyMarkup", "answerCallbackQuery",
                                                        "sendChatAction", "setMessageReaction"}, tg_methods)
+    chat.close()
 
 
 if __name__ == "__main__":

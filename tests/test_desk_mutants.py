@@ -454,26 +454,25 @@ def t_resend_close_margin():
 
 
 # =============================================================================================
-# T1: the bridge takes an owner message only from a PRIVATE chat (chat_bridge.py accepted())
+# T1: the chat takes an owner message only from a PRIVATE chat (telegrammar.chat.authorised)
 # =============================================================================================
 
 def t_chat_private_only():
-    # Kills cb_private (chat_bridge.py accepted(): chat.type == "private"). The other three
-    # rules of T1 (owner id, chat.id == from.id, the offline tap) die in test_chat_bridge.py.
-    import asyncio
+    # Kills cb_private (telegrammar.chat.authorised(): chat.type == "private"; the bridge reads
+    # the library's check since the telegrammar migration). The other rules of T1 (owner id,
+    # the owner's tap, the offline tap) die in test_chat_bridge.py.
     import test_chat_bridge as CB
     try:
         with CB.world() as w:
-            async def go():
-                CB.msg_update(w, 5101, "hello desk")
-                for i, kind in enumerate(("group", "supergroup", "channel")):
-                    # The owner's own id as the chat id, but the chat type is not private.
-                    CB.msg_update(w, 5102 + i, f"sent in a {kind}", chat_type=kind)
-                await w.bridge.poll_once()
-            asyncio.run(go())
+            _, mid = CB.push(w, "hello desk")
+            for kind in ("group", "supergroup", "channel"):
+                # The owner's own id as the chat id, but the chat type is not private.
+                CB.push(w, f"sent in a {kind}", chat_id=str(CB.OWNER), chat_type=kind)
+            CB.plan(w, {"match": "hello desk", "say": "Hi."})
+            CB.poll(w)
             got = [(o["tg_message_id"], o["text"]) for o in CB.owner_rows(w)]
             r.eq("T1: a group, supergroup or channel message is ignored, even with chat.id == the owner id",
-                 got, [(5101, "hello desk")])
+                 got, [(mid, "hello desk")])
     except Exception:  # noqa: BLE001
         r.ok("T1: ran without an exception", False, traceback.format_exc()[-3000:])
 
