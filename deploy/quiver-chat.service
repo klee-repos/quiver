@@ -20,6 +20,8 @@ Environment=XDG_CACHE_HOME=/opt/quiver/state/.cache
 ExecStart=/opt/quiver/.venv/bin/python /opt/quiver/deploy/runner/chat_bridge.py
 # Exit 0 only when TELEGRAM_BOT_TOKEN or the allowlist is empty.
 Restart=on-failure
+# Exit 2: telegrammar refused the bot token (401). A restart cannot fix it, so stop.
+RestartPreventExitStatus=2
 RestartSec=15
 TimeoutStopSec=30
 NoNewPrivileges=true

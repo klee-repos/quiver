@@ -106,6 +106,11 @@ if grep -qE '^(requirements\.lock\.txt|pyproject\.toml)$' <<<"$CHANGED"; then
   # which only resolves when CWD is the repo. The second line mirrors setup.sh.
   asq sh -c "cd '$QUIVER_HOME' && .venv/bin/pip install -q -r requirements.lock.txt"
   asq sh -c "cd '$QUIVER_HOME' && .venv/bin/pip install -q -e . --no-deps"
+  # pip skips a local wheel of a version it already has, so a rebuilt wheel of the same
+  # version would not install. The sha256 check above proved this file: install it always.
+  if [ -n "${TGM_FILE:-}" ]; then
+    asq sh -c "cd '$QUIVER_HOME' && .venv/bin/pip install -q --no-deps --force-reinstall '$TGM_FILE'"
+  fi
 fi
 # git deleted quiver_eve/, but its gitignored node_modules/ stays on disk.
 if [ -d "$QUIVER_HOME/quiver_eve" ] && [ -z "$(git_q ls-files quiver_eve)" ]; then

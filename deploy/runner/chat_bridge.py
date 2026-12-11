@@ -54,6 +54,7 @@ from lib.desk.outbox import render_model_text  # noqa: E402
 
 LONG_POLL_SEC = 5           # the getUpdates wait (Config.poll_s); the agenda is checked after each poll
 TURN_TIMEOUT_S = 600
+RELEASE_EVERY_S = 5          # held-order release and broker watch, also during a turn
 OFFLINE_TAP_S = 60          # a tap after this long with no good poll is stale (Config.tap_stale_s)
 BACKLOG_S = 86400           # a stored owner text older than this does not run after a restart
 STALE_S = 86400             # a text that waited longer than this while the chat was away does not run
@@ -587,6 +588,17 @@ class DeskTools(Toolbox):
             self.log({"event": "watch_error", "error": f"{type(e).__name__}: {e}"})
         return []
 
+    def start_ticker(self, stop, every_s=RELEASE_EVERY_S):
+        """The loop makes no poll while a turn runs, so on_poll waits for the turn. This
+        thread runs the same work every ``every_s``, also during a turn, as the old agenda
+        loop did: a held order goes at its send time, and its card loses Cancel then."""
+        def loop():
+            while not stop.wait(every_s):
+                self.on_poll()
+        th = threading.Thread(target=loop, name="quiver-release", daemon=True)
+        th.start()
+        return th
+
     def release_held(self):
         """Wake the broker for each held execute job whose send time came (§10.5 check 4).
         The card loses its Cancel button, and the broker watch starts. ``released`` keeps
@@ -598,12 +610,13 @@ class DeskTools(Toolbox):
                              "JOIN proposals p ON p.id = j.proposal_id WHERE j.kind='execute' AND "
                              "j.status='queued' AND j.not_before IS NOT NULL AND j.not_before <= ?",
                              (now,)).fetchall()
-        due = [tuple(r) for r in rows if r[0] not in self.released]
+        with self._lock:                   # the ticker thread and on_poll: one wake per job
+            due = [tuple(r) for r in rows if r[0] not in self.released]
+            self.released.update(r[0] for r in due)
         if not due:
             return []
         store.touch_trigger(self.runtime.root, "broker")
         for job_id, pid, mid in due:
-            self.released.add(job_id)
             self.log({"event": "release", "job": job_id, "proposal_id": pid})
             if mid:
                 self.box.set_label(mid, "Approved")
@@ -979,6 +992,7 @@ def main(argv) -> int:
     chat.tools.log({"event": "start", "desk_model": runtime.desk_model})
     seed_history(chat)
     chat.tools.agenda_recover()
+    chat.tools.start_ticker(chat.stop)
     chat.serve()
     return 0
 

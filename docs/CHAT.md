@@ -17,7 +17,7 @@ endpoint, no phone number, and no SMS registration.
 
 ### Intake
 
-1. The bridge long-polls `getUpdates` (50 s) for messages and button taps.
+1. The bridge long-polls `getUpdates` (5 s) for messages and button taps.
 2. It accepts an update only from a private chat, from a `from.id` in
    `TELEGRAM_ALLOWED_CHAT_IDS`, with `chat.id == from.id`. Any other sender gets "Not
    authorized. Your chat id is NNN." once. Then the bridge ignores that sender.
@@ -26,6 +26,10 @@ endpoint, no phone number, and no SMS registration.
    message is lost.
 4. On start, the bridge processes the backlog in order. Telegram holds updates for 24 hours
    while the bridge is down.
+5. A forwarded message gets "I don't act on forwarded messages. Just type it to me
+   yourself." and runs no turn. A forwarded text is not the owner's own words, so it must
+   never reach `decide_words` or count as a typed yes. A message with no text (a photo, a
+   sticker) gets a line that says the desk reads text only.
 
 ### The reaction
 
