@@ -703,6 +703,38 @@ def case_tap_held():
         r.ok("release: no second trigger", not trig.exists())
 
 
+def case_held_release_in_turn():
+    # R3 QM1: a held order whose send time comes during a long turn goes at its time. The
+    # ticker thread wakes the broker while the turn still runs (the loop makes no poll then).
+    with world(seeded=True) as w:
+        prop = make_card(w)
+        tools = w.chat.tools
+        w.fc.set("2026-08-05T19:57:00Z")
+        fresh_poll(w)
+        tap(w, prop, "a", qid="qh")
+        trig = w.root.path / "state" / "triggers" / "broker"
+        poll(w)
+        r.ok("held_in_turn: no trigger at the tap", not trig.exists())
+        plan(w, {"match": "think", "calls": [{"tool": "get_book", "args": {}, "sleep_after": 3}], "say": "Done."})
+        push(w, "what do you think?")
+        stop = threading.Event()
+        t = poll_bg(w)
+        try:
+            until(lambda: len(prompts(w)) >= 1)
+            w.fc.set("2026-08-06T13:40:00Z")
+            tools.start_ticker(stop, every_s=0.1)
+            woke = until(lambda: trig.exists(), 2.5)
+            running = t.is_alive()
+        finally:
+            stop.set()
+            t.join(20)
+        r.ok("held_in_turn: the broker wakes at the send time", woke)
+        r.ok("held_in_turn: it wakes while the turn still runs", woke and running)
+        trig.unlink(missing_ok=True)
+        r.eq("held_in_turn: on_poll after the turn wakes it no second time", tools.release_held(), [])
+        r.ok("held_in_turn: no second trigger", not trig.exists())
+
+
 def case_tap_in_turn():
     with world(seeded=True) as w:
         prop = make_card(w)
@@ -1413,6 +1445,7 @@ CASES = [
     ("tap_refusal_reason", case_tap_refusal_reason),
     ("tap_held", case_tap_held),
     ("tap_in_turn", case_tap_in_turn),
+    ("held_release_in_turn", case_held_release_in_turn),
     ("emoji", case_emoji),
     ("bubbles", case_bubbles),
     ("updates", case_updates),
