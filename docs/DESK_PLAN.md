@@ -592,8 +592,9 @@ confidence, never about sizes, approvals, taps or halts; never against an owner 
 
 Both `prompts/desk.md` and `prompts/analyst.md` add the learning rules (§6.5): the owner's
 rules win over a lesson and over the model's own view; apply a lesson only when it fits and
-list its id in `lessons_used`; state each forecast from the outside view (start at 0.5 or a
-little below, move only as far as the facts support); with fewer than 20 graded calls, do
+list its id in `lessons_used`; state each forecast from 0.5 (no edge) and move off it only for a
+fact found in the job, named in the reason; a news check with nothing new is 0.5 (2026-12-11:
+the old "0.5 or a little below" text gave a lean against every name); with fewer than 20 graded calls, do
 not lean on the record. The desk stores a standing rule the owner states with `add_rule`.
 
 `prompts/news_classifier.md`: for each headline, return
