@@ -232,10 +232,9 @@ def check_imports(env: dict):
 
 
 def lock_telegrammar(text: str):
-    """The telegrammar version that ``requirements.lock.txt`` names, or None."""
+    """The telegrammar version that ``requirements.lock.txt`` pins, or None."""
     import re
-    m = re.search(r"^telegrammar @ file:///opt/quiver-vendor/telegrammar-([0-9][^-]*)-py3-none-any\.whl"
-                  r"#sha256=[0-9a-f]{64}\s*$", text, re.M)
+    m = re.search(r"^telegrammar==([0-9][^\s;#]*)\s*$", text, re.M)
     return m.group(1) if m else None
 
 

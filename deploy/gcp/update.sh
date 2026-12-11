@@ -78,23 +78,6 @@ fi
 # What changed across this update — drives the conditional reinstall/reload below.
 CHANGED="$(git_q diff --name-only HEAD "$REMOTE")"
 
-# The chat library (telegrammar) is a wheel that is not in git (quiver is a public repo).
-# sync.sh copies it to /opt/quiver-vendor/ first. The lock line of the new commit names the
-# file and its sha256. Stop BEFORE the merge when the file is missing or differs.
-TGM_LINE="$(git_q show "$REMOTE":requirements.lock.txt | grep -E '^telegrammar @ file:///opt/quiver-vendor/' || true)"
-if [ -n "$TGM_LINE" ]; then
-  TGM_FILE="$(sed -E 's|^telegrammar @ file://([^#]+)#sha256=.*$|\1|' <<<"$TGM_LINE")"
-  TGM_WANT="$(sed -E 's|^.*#sha256=([0-9a-f]{64}).*$|\1|' <<<"$TGM_LINE")"
-  TGM_HAVE="missing"
-  [ -f "$TGM_FILE" ] && TGM_HAVE="$(sha256sum "$TGM_FILE" | cut -d' ' -f1)"
-  if [ "$TGM_HAVE" != "$TGM_WANT" ]; then
-    echo "REFUSING TO UPDATE — the chat library wheel $TGM_FILE does not match the lock file."
-    echo "  lock file sha256: $TGM_WANT"
-    echo "  on the box      : $TGM_HAVE"
-    echo "Run deploy/gcp/sync.sh from the laptop first. See deploy/gcp/README."
-    exit 1
-  fi
-fi
 
 echo "[3/6] fast-forward $OLD -> $(git_q rev-parse --short "$REMOTE")"
 git_q merge --ff-only "$REMOTE"
@@ -106,11 +89,6 @@ if grep -qE '^(requirements\.lock\.txt|pyproject\.toml)$' <<<"$CHANGED"; then
   # which only resolves when CWD is the repo. The second line mirrors setup.sh.
   asq sh -c "cd '$QUIVER_HOME' && .venv/bin/pip install -q -r requirements.lock.txt"
   asq sh -c "cd '$QUIVER_HOME' && .venv/bin/pip install -q -e . --no-deps"
-  # pip skips a local wheel of a version it already has, so a rebuilt wheel of the same
-  # version would not install. The sha256 check above proved this file: install it always.
-  if [ -n "${TGM_FILE:-}" ]; then
-    asq sh -c "cd '$QUIVER_HOME' && .venv/bin/pip install -q --no-deps --force-reinstall '$TGM_FILE'"
-  fi
 fi
 # git deleted quiver_eve/, but its gitignored node_modules/ stays on disk.
 if [ -d "$QUIVER_HOME/quiver_eve" ] && [ -z "$(git_q ls-files quiver_eve)" ]; then

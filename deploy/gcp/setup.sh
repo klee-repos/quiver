@@ -50,23 +50,6 @@ echo "[5/9] service user + venv (repo already cloned by the startup-script; publ
 id -u "$QUIVER_USER" >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin/nologin "$QUIVER_USER"
 mkdir -p "$QUIVER_HOME" /etc/quiver /var/log/quiver
 python3 -m venv "$QUIVER_HOME/.venv"
-# The chat library (telegrammar) is a wheel that is not in git (quiver is a public repo).
-# `deploy/gcp/sync.sh --wheel-only` copies it from the laptop to /opt/quiver-vendor/. The lock
-# line names the file and its sha256. Stop when the file is missing or differs.
-TGM_LINE="$(grep -E '^telegrammar @ file:///opt/quiver-vendor/' "$QUIVER_HOME/requirements.lock.txt" || true)"
-if [ -n "$TGM_LINE" ]; then
-  TGM_FILE="$(sed -E 's|^telegrammar @ file://([^#]+)#sha256=.*$|\1|' <<<"$TGM_LINE")"
-  TGM_WANT="$(sed -E 's|^.*#sha256=([0-9a-f]{64}).*$|\1|' <<<"$TGM_LINE")"
-  TGM_HAVE="missing"
-  [ -f "$TGM_FILE" ] && TGM_HAVE="$(sha256sum "$TGM_FILE" | cut -d' ' -f1)"
-  if [ "$TGM_HAVE" != "$TGM_WANT" ]; then
-    echo "FATAL: the chat library wheel $TGM_FILE does not match the lock file."
-    echo "  lock file sha256: $TGM_WANT"
-    echo "  on the box      : $TGM_HAVE"
-    echo "Run deploy/gcp/sync.sh from the laptop first. See deploy/gcp/README."
-    exit 1
-  fi
-fi
 # Install the FULL locked env (parity with the validated local venv), THEN the package itself.
 # `pip install -e .` alone resolves only pyproject `dependencies` and MISSES anything imported
 # but not declared there (e.g. pandas-market-calendars, which lib/market needs for preflight) —
