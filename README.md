@@ -208,6 +208,11 @@ cards, and the research memory.
 Use the venv interpreter (`.venv/bin/python`). On the box, run each command as the `quiver`
 user with `/etc/quiver/quiver.env` loaded ([docs/DEPLOY.md](docs/DEPLOY.md)).
 
+The chat runs on telegrammar, a private library. Its wheel is not in this repo:
+`requirements.lock.txt` names the file on the box (`/opt/quiver-vendor/`). On a laptop,
+install the same wheel from the telegrammar checkout:
+`.venv/bin/pip install --no-deps ~/dev/telegrammar/dist/telegrammar-<version>-py3-none-any.whl`.
+
 `tick.py` has 23 subcommands. Each prints one JSON line.
 
 | Subcommand | Who calls it |
@@ -235,6 +240,7 @@ user with `/etc/quiver/quiver.env` loaded ([docs/DEPLOY.md](docs/DEPLOY.md)).
 .venv/bin/python deploy/runner/healthcheck.py              # offline checks
 .venv/bin/python deploy/runner/healthcheck.py --live       # plus the units, the walls, the logins
 .venv/bin/python deploy/runner/chat_query.py "SELECT id,state FROM proposals ORDER BY id DESC LIMIT 5"
+.venv/bin/python deploy/runner/chat_bridge.py ask "How is ANET doing?"  # one desk turn, nothing to Telegram
 .venv/bin/python -m lib.market                             # market hours (XNYS calendar)
 ```
 

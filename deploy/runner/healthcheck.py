@@ -49,7 +49,7 @@ MIN_CLAUDE = (2, 1, 295)
 
 CORE_MODULES = ("lib.sizing", "lib.portfolio", "lib.goal", "lib.universe", "lib.runlock",
                 "lib.strategy")
-THIRD_PARTY = ("claude_agent_sdk", "bs4", "lxml")
+THIRD_PARTY = ("claude_agent_sdk", "bs4", "lxml", "telegrammar")
 RUNNERS = ("run_monitor", "run_worker", "run_broker", "broker_guard", "chat_bridge")
 RUNBOOKS = ("prompts/desk.md", "prompts/analyst.md", "prompts/news_classifier.md",
             "prompts/broker.md", "prompts/reflector.md", "EXECUTE.md", "SNAPSHOT.md", "QUERY.md")
@@ -231,6 +231,28 @@ def check_imports(env: dict):
         raise CheckFailed("; ".join(faults))
 
 
+def lock_telegrammar(text: str):
+    """The telegrammar version that ``requirements.lock.txt`` names, or None."""
+    import re
+    m = re.search(r"^telegrammar @ file:///opt/quiver-vendor/telegrammar-([0-9][^-]*)-py3-none-any\.whl"
+                  r"#sha256=[0-9a-f]{64}\s*$", text, re.M)
+    return m.group(1) if m else None
+
+
+def check_telegrammar(env: dict):
+    """The installed telegrammar is the version that the lock file names (the chat library)."""
+    import importlib.metadata
+    want = lock_telegrammar((_REPO / "requirements.lock.txt").read_text(encoding="utf-8"))
+    if want is None:
+        raise CheckFailed("requirements.lock.txt has no telegrammar line")
+    try:
+        have = importlib.metadata.version("telegrammar")
+    except importlib.metadata.PackageNotFoundError:
+        raise CheckFailed("telegrammar is not installed") from None
+    if have != want:
+        raise CheckFailed(f"telegrammar is {have}, the lock file names {want}")
+
+
 def check_sdk(env: dict):
     import claude_agent_sdk
     version = getattr(claude_agent_sdk, "__version__", None)
@@ -397,7 +419,7 @@ def check_runbooks(env: dict):
 OFFLINE = (
     ("config", check_config), ("market", check_market), ("ledger", check_ledger),
     ("fts5", check_fts5), ("imports", check_imports), ("sdk", check_sdk),
-    ("claude_bin", check_claude_bin), ("guard_selftest", check_guard_selftest),
+    ("telegrammar", check_telegrammar), ("claude_bin", check_claude_bin), ("guard_selftest", check_guard_selftest),
     ("fts_integrity", check_fts_integrity), ("env", check_env), ("dirs", check_dirs),
     ("runbooks", check_runbooks),
 )
@@ -533,6 +555,24 @@ async def desk_init_tools(query_fn, opts):
     return tools
 
 
+def check_chat_tools(env: dict):
+    """One real chat turn through ``chat_bridge.py ask`` (the same builder as the service), with
+    every desk tool refused. Nothing goes to Telegram. The model must answer CHAT_OK."""
+    cmd = [sys.executable, str(_REPO / "deploy" / "runner" / "chat_bridge.py"), "ask", "--deny-tools",
+           "reply with exactly: CHAT_OK"]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=env, cwd=str(_REPO),
+                       stdin=subprocess.DEVNULL)
+    last = next((ln for ln in reversed(p.stdout.splitlines()) if ln.startswith('{"event": "ask"')), "")
+    try:
+        rec = json.loads(last)
+    except ValueError:
+        rec = {}
+    if p.returncode != 0:
+        raise CheckFailed(f"ask exited {p.returncode}: {rec.get('agent_error') or p.stderr.strip()[-300:]}")
+    if "CHAT_OK" not in " ".join(rec.get("bubbles") or []):
+        raise CheckFailed(f"no CHAT_OK in the answer: {rec.get('bubbles')}")
+
+
 def check_desk_tools(env: dict):
     import asyncio
     import claude_agent_sdk
@@ -615,9 +655,9 @@ LIVE = (
     ("units", check_units), ("walls", check_walls), ("ledger_live", check_ledger_live),
     ("desk_auth", check_desk_auth), ("desk_no_broker", check_desk_no_broker),
     ("robinhood", check_robinhood), ("edgar", check_edgar), ("telegram", check_telegram),
-    ("alphavantage", check_alphavantage), ("desk_tools", check_desk_tools),
+    ("alphavantage", check_alphavantage), ("chat_tools", check_chat_tools), ("desk_tools", check_desk_tools),
 )
-LIVE_ORDER = ("units", "walls", "ledger_live", "desk_auth", "desk_no_broker", "desk_tools",
+LIVE_ORDER = ("units", "walls", "ledger_live", "desk_auth", "desk_no_broker", "desk_tools", "chat_tools",
               "robinhood", "edgar", "telegram", "alphavantage")
 
 

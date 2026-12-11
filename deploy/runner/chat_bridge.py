@@ -1,40 +1,44 @@
 #!/usr/bin/env python3
-"""The desk chat bridge: Telegram long poll, the desk agent's turns, and button taps (plan §4).
+"""The desk chat bridge: the owner's Telegram chat on the telegrammar library (plan §4).
 
 ``quiver-chat.service`` runs this always. It is the only process that polls the bot token.
-It keeps one Claude Agent SDK session per chat connected, so a turn starts with no process
-start. The walls (plan §13):
+telegrammar (``Chat``) owns the long poll, the turns (one ``claude -p`` per turn, the desk
+tools over MCP), the bubbles, the reactions and the taps. This file holds the desk's part:
+``DeskTools``, the hooks, and the shared builder of ``run`` and ``ask``. The walls (plan §13):
   1. The unit hides the Robinhood config and /etc/quiver at the kernel level.
-  2. The desk agent has typed tools, read-only file tools confined to the repo, and web
-     search. No shell, no file write, no broker tool. A PreToolUse hook enforces it.
-  3. ``scrub_process_env`` removes every secret from ``os.environ`` before the first SDK
-     client starts; the Telegram token lives in ``Secrets`` only.
-  4. A message or tap counts only from an owner ``from.id``, in a private chat with that id.
-  5. A tap runs ``lib/desk/approvals.handle_tap``, the only code that approves. No tool
-     reaches it.
+  2. The desk agent has typed tools and web search. No shell, no file tool, no broker tool.
+     The runtime proves the tool list at the start of each turn.
+  3. ``scrub_process_env`` removes every secret from ``os.environ`` before the first model
+     process starts; the Telegram token lives in ``Secrets`` and ``Config`` only.
+  4. A message counts only from a private chat whose id is an owner id; a tap counts only
+     from an owner ``from.id``, on a message in that chat (telegrammar ``authorised`` and
+     ``tap_authorised``).
+  5. A tap runs ``lib/desk/approvals.handle_tap`` and a typed decision runs
+     ``approvals.handle_words``. They are the only code that approves. No tool reaches them;
+     ``approve_card`` only names a card and an owner message of the turn.
 
-Intake is crash-safe: each owner message is stored in ``chat_messages`` (unique on
-``chat_id, tg_message_id``) before the update offset moves, so a crash re-delivers the
-update and the unique index drops the duplicate. The backlog at start is processed, not
-discarded.
+Intake is at-least-once (telegrammar ``intake="at_least_once"``): each owner text is stored
+in chat.db before the update offset moves, and the stored rows are the turn input. A crash
+runs a text once more after the restart; a duplicate update is dropped. Each owner text is
+also mirrored to the ledger ``chat_messages`` table (``on_message``), and a turn marks its
+rows ``delivered_to_session=1`` when it ends (``after_reply``).
 
 The agenda (plan §4.8, ``lib/desk/agenda.py``): background work waits on the agenda, and
-the bridge brings up one item at a time. When no item is open, no turn runs, and the owner
-is not in the middle of a talk, the bridge opens the next item and runs a desk turn with a
-``<bring_up>`` block. The desk tells the owner about it; then the bridge sends the item's
-cards. The next item comes up only after the owner deals with the open one.
+the bridge brings up one item at a time. When no owner text waits, ``next_turn`` opens the
+next item if the owner is free, and the desk turn gets a ``<bring_up>`` block. The desk
+tells the owner about it; then the bridge sends the item's cards. The next item comes up
+only after the owner deals with the open one.
 """
 
 from __future__ import annotations
 
-import asyncio
+import contextlib
 import functools
-import html as _htmllib
 import json
-import re
+import os
 import sys
+import threading
 import time
-import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -43,59 +47,45 @@ if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from telegrammar import Chat, Config, Lines, NextTurn, Toolbox, command, trace  # noqa: E402
+from telegrammar.tools import Refuse, ToolDef  # noqa: E402
+
 from lib.desk.outbox import render_model_text  # noqa: E402
 
-LONG_POLL_SEC = 50
+LONG_POLL_SEC = 5           # the getUpdates wait (Config.poll_s); the agenda is checked after each poll
 TURN_TIMEOUT_S = 600
-IDLE_DISCONNECT_S = 30 * 60
-TYPING_EVERY_S = 4
-OFFLINE_TAP_S = 60
-QUICK_PICK_S = 10
+OFFLINE_TAP_S = 60          # a tap after this long with no good poll is stale (Config.tap_stale_s)
+BACKLOG_S = 86400           # a stored owner text older than this does not run after a restart
+STALE_S = 86400             # a text that waited longer than this while the chat was away does not run
 BROKER_WATCH_S = 180
-AGENDA_POLL_S = 5           # how often the bridge looks for an agenda item to bring up
 AGENDA_AFTER_TAP_S = 4      # a tap closed the open item: the next one waits this long
 AGENDA_QUIET_S = 120        # after the owner's message and the desk's reply: no new item for this long
 AGENDA_PREEMPT_S = 20 * 60  # a `now` item takes over an unanswered `next` item after this long
 AGENDA_CARD_HOLD_S = 15 * 60  # a fresh card in the chat (a requote, a follow-up) holds the line this long
 AGENDA_FOLLOW_UP_S = 30 * 60  # a Confirm whose trade waits on a snapshot holds the line this long
 STOP_HOLD_H = 1             # /stop during an agenda turn holds the agenda this many hours
-_MSG_LIMIT = 4000
 # The chat_messages source of an agenda item that the bridge sends as plain text.
 _ITEM_SOURCE = {"report": "analyst", "failure": "analyst", "drift": "monitor", "brief": "brief"}
+# The desk tools of the chat: every desk tool but `say` and `react` (library bubbles and
+# reactions replace them).
+_DROPPED = ("say", "react")
+# Desk tools that write. After one runs, a stopped turn is not run again (P1).
+_READ_ONLY = ("plan_trade",)
 
-# --- formatting (kept from the earlier bridge) ------------------------------------------
+OFFLINE = "I was offline when you tapped. Tap again."
+ROTATE = "My Claude login stopped working. Rotate CLAUDE_CODE_OAUTH_TOKEN (see docs/DEPLOY.md)."
+TOO_LONG = "That took too long, so I stopped. Ask again, or ask me for a deep-dive."
+STOP_OWNER = "Stopped."
+STOP_AGENDA = f"Stopped. I'll hold the rest of the list for {STOP_HOLD_H} hour."
+STOP_IDLE = "Nothing is running."
+CLEARED = "Started a fresh conversation. The research memory and our chat log stay."
+HELP = ("I'm your desk. Ask me about the book, a company, a filing, or a trade. "
+        "Nothing trades unless you approve it: tap Approve or say yes. /status, /clear, /stop.")
+NOT_AUTHORIZED = "Not authorized. Your chat id is {chat_id}."
 
-_MD_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
-
-
-# One renderer for every model text (desk and analyst): lib.desk.outbox.render_model_text.
+# One renderer for every model text that the outbox sends (an agenda item as written):
+# lib.desk.outbox.render_model_text.
 _to_telegram_html = render_model_text
-
-
-def _strip_md(text: str) -> str:
-    """Plain-text fallback: drop the markup."""
-    text = re.sub(r"```[^\n]*\n?(.*?)```", r"\1", text, flags=re.DOTALL).replace("`", "")
-    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
-    text = re.sub(r"^\s*#{1,6}\s+", "", text, flags=re.M)
-    text = re.sub(r"^(\s*)[-*+]\s+", r"\1• ", text, flags=re.M)
-    return _MD_LINK.sub(lambda m: f"{m.group(1)} ({m.group(2)})", text)
-
-
-def _chunks(text: str, limit: int):
-    """Split at line boundaries so an HTML tag is never cut across two messages."""
-    out, buf, cur = [], [], 0
-    for ln in text.split("\n"):
-        while len(ln) > limit:
-            out.append(ln[:limit])
-            ln = ln[limit:]
-        if cur + len(ln) + 1 > limit and buf:
-            out.append("\n".join(buf))
-            buf, cur = [], 0
-        buf.append(ln)
-        cur += len(ln) + 1
-    if buf:
-        out.append("\n".join(buf))
-    return out or [text]
 
 
 def _esc(text) -> str:
@@ -104,7 +94,7 @@ def _esc(text) -> str:
 
 
 def classify_error(text: str) -> str:
-    """``auth``, ``limit`` or ``other`` for an SDK error text (§4.7)."""
+    """``auth``, ``limit`` or ``other`` for an error text (§4.7)."""
     low = str(text or "").lower()
     if any(m in low for m in ("spend limit", "usage limit", "rate limit", "limit reached", "credit balance")):
         return "limit"
@@ -113,55 +103,67 @@ def classify_error(text: str) -> str:
     return "other"
 
 
-class Bridge:
-    """The bridge's state and loops. Every network call goes through ``transport``
-    (``transport(method, params) -> dict``, sync) and the SDK ``client_factory``."""
+def _tg_api(token, method, params):
+    from lib import telegram
+    return telegram.api(token, method, params, timeout=20)
 
-    def __init__(self, *, runtime, secrets, led=None, transport=None, client_factory=None, quick_pick=None,
-                 clock=time.monotonic, wall=None, sleep=asyncio.sleep, page=None, log_path=None):
-        from lib.desk import agent, outbox, tools
+
+def _dry_transport(log):
+    """The ask path's outbox transport: it sends nothing to Telegram."""
+    def send(method, params):
+        log({"event": "dry_send", "method": method, "text": str((params or {}).get("text", ""))[:300]})
+        return {"ok": True, "result": {"message_id": None}}
+    return send
+
+
+class DeskTools(Toolbox):
+    """The desk's tools and hooks for telegrammar. Each desk tool keeps its schema and its
+    handler in ``lib/desk/tools.py``; this class only wraps them. The class lives here, in
+    the one file that may import ``lib.desk.approvals`` (wall W4)."""
+
+    memory_tools = True
+
+    def __init__(self, *, runtime, secrets, led=None, transport=None, box=None, page=None, log_path=None,
+                 lines: Lines | None = None, deny_tools: bool = False, dry: bool = False):
+        super().__init__()
+        from lib.desk import agent, outbox
+        from lib.desk import tools as dtools
         from lib.ledger import Ledger
         self.runtime = runtime
         self.secrets = secrets
         self.led = led or Ledger(runtime.ledger_db)
         self.owner_ids = set(secrets.owner_ids)
-        self.transport = transport or functools.partial(_tg_api, secrets.telegram_bot_token)
-        self.clock = clock
-        self.wall = wall or (lambda: datetime.now(timezone.utc))
-        self.sleep = sleep
+        self.chat_id = (secrets.owner_ids or [""])[0]
         self.page = page
         self.log_path = Path(log_path or Path(runtime.root) / "logs" / "desk" / "bridge.log")
-        self.notified_unauth = set()
-        self.turn = agent.TurnState()
-        self.chat_id = (secrets.owner_ids or [""])[0]
-        self.box = outbox.Outbox(self.led, transport=self.transport, chat_id=self.chat_id)
-        self.ctx = tools.ToolContext.build(role="desk", runtime=runtime, secrets=secrets, turn=self.turn,
-                                           led=self.led, transport=self.transport, box=self.box,
-                                           render=_to_telegram_html)
-        self.client_factory = client_factory or self._default_client
-        self.quick_pick = quick_pick or self._default_quick_pick
-        self.client = None
-        self.client_session = None
-        self.turn_task = None
-        self.quick_busy = False
-        self.last_owner_at = None
-        self.last_tap_at = None
-        self.last_owner_wall = None        # the UTC time of the owner's last message or tap
-        self.last_owner_turn_end = None    # when the last turn with owner messages ended
-        self.taps_busy = 0
+        self.lines = lines
+        self.deny_tools = deny_tools   # the healthcheck: every tool call is refused
+        self.dry = dry                 # the ask path: no Telegram send, no agenda, no ledger marks
+        if transport is None:
+            transport = _dry_transport(self.log) if dry else functools.partial(_tg_api, secrets.telegram_bot_token)
+        self.transport = transport
+        self.box = box or outbox.Outbox(self.led, transport=self.transport, chat_id=self.chat_id)
+        self.ts = agent.TurnState()
+        self.ts.approver = self.approve_by_words
+        self.ctx = dtools.ToolContext.build(role="desk", runtime=runtime, secrets=secrets, turn=self.ts,
+                                            led=self.led, transport=self.transport, box=self.box,
+                                            render=_to_telegram_html)
+        self._lock = threading.Lock()
         self.cards_sending = set()         # proposal ids whose card is being sent now
-        self.turn_item = None              # the agenda item of the running turn
-        self.turn_stopped = False
-        self.agenda_task = None
         self.released = set()              # held execute jobs whose send time came (one wake each)
-        self.stopping = False
-        self.loop = None                   # the event loop of the turns (a tool thread posts to it)
-        self.turn.approver = self.approve_by_words
+        self.watches = []                  # (proposal id, wall time due): the broker watch
+        self.last_owner_at = None          # wall seconds of the owner's last message
+        self.last_owner_wall = None        # the UTC time of the owner's last message or tap
+        self._update_ids = []              # the desk_updates rows that this turn's context read
+        for name in dtools.role_tool_names("desk"):
+            if name in _DROPPED:
+                continue
+            desc, schema = dtools.SPECS[name]
+            method = f"_desk_{name}"
+            setattr(self, method, self._caller(name))
+            self._defs[name] = ToolDef(name, method, desc, schema, False, None, None)
 
     # --- plumbing -----------------------------------------------------------------
-    async def tg(self, method, params):
-        return await asyncio.to_thread(self.transport, method, params)
-
     def log(self, obj):
         line = json.dumps({"at": datetime.now(timezone.utc).isoformat(), **obj}, default=str)
         print(line, flush=True)
@@ -182,99 +184,103 @@ class Bridge:
         with self.led.connect() as c:
             store.set_state(c, key, value)
 
-    async def send_text(self, text, *, source="chat", reply_to=None):
-        return await asyncio.to_thread(self.box.send, text, source=source, reply_to=reply_to)
+    def send_text(self, text, *, source="system"):
+        return self.box.send(text, source=source)
+
+    def _caller(self, name):
+        return lambda **args: self._desk_call(name, args)
+
+    def _desk_call(self, name, args):
+        """One desk tool call, on the chat's tool thread. A refused call is the tool's error."""
+        from lib.desk import tools as dtools
+        if self.deny_tools:
+            raise Refuse("this check allows no tool")
+        res = dtools.call(self.ctx, name, args)
+        text = "".join(str(b.get("text") or "") for b in res.get("content") or [] if isinstance(b, dict))
+        if res.get("is_error"):
+            raise Refuse(text)
+        if name not in _READ_ONLY and name not in dtools.READ_TOOLS:
+            # A desk tool wrote: a stopped turn must not run again after a restart (P1).
+            self.acted(None, f"Before that stopped, I ran {name.replace('_', ' ')}.")
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text
 
     # --- intake (§4.1) ------------------------------------------------------------
-    def accepted(self, msg) -> bool:
-        chat = msg.get("chat") or {}
-        frm = msg.get("from") or {}
-        return (chat.get("type") == "private" and str(frm.get("id")) in self.owner_ids
-                and str(chat.get("id")) == str(frm.get("id")))
-
-    async def handle_update(self, u, *, offline: bool):
+    def _mirror_owner(self, msg):
+        """Store the owner text in ledger ``chat_messages``. Returns (fresh, delivered)."""
         from lib.desk import store
-        if "callback_query" in u:
-            # Count the tap at once: no turn and no agenda item may start before it runs.
-            self.taps_busy += 1
-            self.last_tap_at = self.clock()
-            asyncio.create_task(self._tap_task(u["callback_query"], offline))
-            self.set_state("tg_offset", int(u["update_id"]) + 1)
-            return
-        msg = u.get("message")
-        if msg:
-            await self.handle_message(msg)
-        self.set_state("tg_offset", int(u["update_id"]) + 1)
-
-    async def handle_message(self, msg):
-        from lib.desk import store
-        chat = msg.get("chat") or {}
-        text = (msg.get("text") or "").strip()
-        if not self.accepted(msg):
-            cid = chat.get("id")
-            if chat.get("type") == "private" and cid is not None and str(cid) not in self.notified_unauth \
-                    and len(self.notified_unauth) < 50:
-                self.notified_unauth.add(str(cid))
-                await self.tg("sendMessage", {"chat_id": cid, "text": f"Not authorized. Your chat id is {cid}."})
-            self.log({"event": "ignored", "chat_type": chat.get("type"), "chat_id": cid})
-            return
-        if not text:
-            return
-        created = datetime.fromtimestamp(int(msg.get("date") or time.time()), tz=timezone.utc)
+        created = datetime.fromtimestamp(float(msg.date or self.wall()), tz=timezone.utc)
         with self.led.connect() as c:
-            fresh = store.insert_owner_message(c, chat_id=chat["id"], tg_message_id=int(msg["message_id"]),
-                                               text=text, created_at=store.iso(created))
-        if not fresh:
-            return  # a re-delivered update after a crash
-        self.last_owner_at = self.clock()
+            fresh = store.insert_owner_message(c, chat_id=msg.chat_id, tg_message_id=int(msg.message_id),
+                                               text=msg.text, created_at=store.iso(created))
+            row = c.execute("SELECT delivered_to_session FROM chat_messages WHERE role='owner' AND chat_id=? "
+                            "AND tg_message_id=?", (str(msg.chat_id), int(msg.message_id))).fetchone()
+        return fresh, (row[0] if row else 0)
+
+    def _owner_act(self):
+        from lib.desk import store
+        self.last_owner_at = self.wall()
         self.last_owner_wall = store.now_iso()
-        low = text.lower()
-        if low in ("/clear", "/reset", "/new", "/stop", "/status", "/start", "/help"):
-            with self.led.connect() as c:
-                c.execute("UPDATE chat_messages SET delivered_to_session=1 WHERE chat_id=? AND tg_message_id=?",
-                          (str(chat["id"]), int(msg["message_id"])))
-            await self.command(low, chat["id"])
+
+    def on_message(self, msg) -> bool:
+        """An owner text before any turn: mirror it, then a typed decision on a card. True
+        (no turn) for a message that is only the decision."""
+        if self.dry or msg.message_id is None:
+            return False
+        fresh, delivered = self._mirror_owner(msg)
+        self._owner_act()
+        if not fresh:
+            # The old bridge stored it: a delivered row needs no turn; an undelivered one runs.
+            return bool(delivered)
+        return self.decide_words(msg)
+
+    def _command_row(self, msg):
+        """A command is stored and needs no turn (``delivered_to_session=1``)."""
+        if self.dry or msg.message_id is None:
             return
-        # "yes, approve" decides the card like a tap (owner, 2026-11-09). Python reads the words.
-        reply_to = (msg.get("reply_to_message") or {}).get("message_id")
-        if await self.decide_words(chat["id"], int(msg["message_id"]), (msg.get("from") or {}).get("id"),
-                                   reply_to=reply_to):
-            return
-        if self.turn_task is not None and not self.turn_task.done():
-            asyncio.create_task(self.quick_react(int(msg["message_id"]), text))
+        self._mirror_owner(msg)
+        self._owner_act()
+        with self.led.connect() as c:
+            c.execute("UPDATE chat_messages SET delivered_to_session=1 WHERE chat_id=? AND tg_message_id=?",
+                      (str(msg.chat_id), int(msg.message_id)))
 
     # --- commands (§4.3 step 3) ----------------------------------------------------
-    async def command(self, cmd, chat_id):
-        from lib.desk import store
-        if cmd in ("/clear", "/reset", "/new"):
-            await self.disconnect()
-            with self.led.connect() as c:
-                c.execute("INSERT INTO chat_sessions (chat_id, session_id, started_at, last_turn_at) "
-                          "VALUES (?, ?, ?, NULL) ON CONFLICT(chat_id) DO UPDATE SET session_id=excluded.session_id, "
-                          "started_at=excluded.started_at, last_turn_at=NULL",
-                          (str(chat_id), str(uuid.uuid4()), store.now_iso()))
-            await self.send_text("Started a fresh conversation. The research memory and our chat log stay.",
-                                 source="system")
-        elif cmd == "/stop":
-            if self.client is not None and self.turn_task is not None and not self.turn_task.done():
-                self.turn_stopped = True
-                try:
-                    await self.client.interrupt()
-                except Exception:  # noqa: BLE001
-                    pass
-                if self.turn_item is not None:
-                    await self.send_text(f"Stopped. I'll hold the rest of the list for {STOP_HOLD_H} hour.",
-                                         source="system")
-                else:
-                    await self.send_text("Stopped.", source="system")
-            else:
-                await self.send_text("Nothing is running.", source="system")
-        elif cmd == "/status":
-            await self.send_text(self.status_text(), source="system")
-        else:
-            await self.send_text("I'm your desk. Ask me about the book, a company, a filing, or a trade. "
-                                 "Nothing trades unless you approve it: tap Approve or say yes. /status, /clear, /stop.",
-                                 source="system")
+    @command("status", "the desk, the agenda and the broker")
+    def cmd_status(self, args, msg):
+        self._command_row(msg)
+        return self.status_text()
+
+    def _clear(self, msg):
+        self._command_row(msg)
+        if self.memory is not None:
+            # A fresh conversation: the chat.db history goes; the memories, the ledger
+            # chat log and the research stay. telegrammar has no public call for it.
+            self.memory._db().execute("DELETE FROM messages")
+        return CLEARED
+
+    @command("clear", "start a fresh conversation")
+    def cmd_clear(self, args, msg):
+        return self._clear(msg)
+
+    @command("reset", "start a fresh conversation")
+    def cmd_reset(self, args, msg):
+        return self._clear(msg)
+
+    @command("new", "start a fresh conversation")
+    def cmd_new(self, args, msg):
+        return self._clear(msg)
+
+    @command("start", "what I do")
+    def cmd_start(self, args, msg):
+        self._command_row(msg)
+        return HELP
+
+    @command("help", "what I do")
+    def cmd_help(self, args, msg):
+        self._command_row(msg)
+        return HELP
 
     def status_text(self) -> str:
         from lib import market
@@ -302,63 +308,24 @@ class Bridge:
                   else "Robinhood login: no snapshot job yet.")]
         return " ".join(parts)
 
-    # --- reactions (§4.2) ----------------------------------------------------------
-    async def quick_react(self, message_id: int, text: str):
-        """The quick pick for a message that arrives during a turn (at most one at a time)."""
-        from lib.desk import reactions, store
-        if self.quick_busy:
-            return False
-        self.quick_busy = True
-        try:
-            try:
-                emoji = await asyncio.wait_for(self.quick_pick(text), QUICK_PICK_S)
-            except Exception as e:  # noqa: BLE001
-                self.log({"event": "quick_pick_failed", "error": f"{type(e).__name__}: {e}"})
-                return False
-            emoji = reactions.check(emoji)
-            if not emoji:
-                return False
-            await self.tg("setMessageReaction", {"chat_id": self.chat_id, "message_id": message_id,
-                                                 "reaction": [{"type": "emoji", "emoji": emoji}]})
-            with self.led.connect() as c:
-                c.execute("UPDATE chat_messages SET reaction=?, reacted_at=? WHERE chat_id=? AND tg_message_id=?",
-                          (emoji, store.now_iso(), str(self.chat_id), int(message_id)))
-            self.turn.reacted_ids.add(int(message_id))
-            return True
-        finally:
-            self.quick_busy = False
-
-    async def _default_quick_pick(self, text: str):
-        from claude_agent_sdk import AssistantMessage, query
-        from lib.desk import agent
-        from lib.prompts import load_prompt
-        opts = agent.small_job_options(self.runtime, system_prompt=load_prompt("quick_reaction"))
-        out = ""
-        async for m in query(prompt=text[:2000], options=opts):
-            if isinstance(m, AssistantMessage):
-                out += "".join(getattr(b, "text", "") or "" for b in m.content)
-        return out.strip()
-
-    # --- turns (§4.3) --------------------------------------------------------------
-    def pending_owner(self):
-        with self.led.connect() as c:
-            return [dict(r) for r in c.execute(
-                "SELECT * FROM chat_messages WHERE role='owner' AND chat_id=? AND delivered_to_session=0 "
-                "AND tg_message_id IS NOT NULL ORDER BY id", (str(self.chat_id),)).fetchall()]
-
+    # --- the turn input (§4.3) ------------------------------------------------------
     def desk_updates(self):
         with self.led.connect() as c:
             return [dict(r) for r in c.execute(
                 "SELECT * FROM chat_messages WHERE role='desk' AND source != 'chat' AND delivered_to_session=0 "
                 "ORDER BY id").fetchall()]
 
-    def build_input(self, owners, updates, item=None) -> str:
+    @staticmethod
+    def _clock(ts):
         from lib import market
-        from lib.desk import agenda, learning, store
+        from lib.desk import store
+        dt = store.parse_ts(ts)
+        return market.fmt_et(dt) + " ET" if dt else ""
 
-        def clock(ts):
-            dt = store.parse_ts(ts)
-            return market.fmt_et(dt) + " ET" if dt else ""
+    def blocks(self, updates, item=None) -> list:
+        """The desk's context lines: desk_updates, owner_rules, lessons, the agenda, and
+        (``item``) the bring_up block. Every embedded text is escaped."""
+        from lib.desk import agenda, learning, store
         parts = []
         if updates:
             since = updates[0]["created_at"]
@@ -366,17 +333,15 @@ class Bridge:
             for u in updates:
                 # One row is one line: a newline in a model text cannot forge a second row.
                 one_line = " / ".join(x.strip() for x in str(u["text"] or "").splitlines() if x.strip())
-                parts.append(f"[{clock(u['created_at'])} · {u['source']}] {_esc(one_line)}")
+                parts.append(f"[{self._clock(u['created_at'])} · {u['source']}] {_esc(one_line)}")
             parts.append("</desk_updates>")
         now = store.now_iso()
         with self.led.connect() as c:
             agenda.refresh(c, now)
             lines = agenda.block_lines(agenda.view(c, now))
-            cards = agenda.card_facts(c, item) if item else []
             rules = learning.rule_lines(learning.active_rules(c))
             lessons = learning.lesson_lines(learning.lessons_for(c, scope="desk", limit=learning.DESK_LESSONS))
-        # The owner's rules and the desk's lessons (plan §6.5) come in every turn: a long
-        # session compacts, and a rule must never drop out of view.
+        # The owner's rules and the desk's lessons (plan §6.5) come in every turn.
         if rules:
             parts.append("<owner_rules>")
             parts.extend(_esc(x) for x in rules)
@@ -389,218 +354,52 @@ class Bridge:
             parts.append("<agenda>")
             parts.extend(_esc(x) for x in lines)
             parts.append("</agenda>")
-        for o in owners:
-            parts.append(f'<owner message_id="{o["tg_message_id"]}" sent="{clock(o["created_at"])}">'
-                         f'{_esc(o["text"])}</owner>')
         if item:
-            parts.append(f'<bring_up item="{item["id"]}" priority="{agenda.PRIORITY_TEXT.get(item["priority"])}" '
-                         f'kind="{item["kind"]}" ticker="{_esc(item.get("ticker") or "")}" '
-                         f'ready="{clock(item["created_at"])}">')
-            parts.append(f"title: {_esc(item['title'])}")
-            parts.append("report:")
-            parts.append(_esc(item.get("body") or "(none)"))
-            for x in cards:
-                parts.append(f"card #{x['id']}: {x['kind']}, {_esc(x['what'])}, {x['state']}, "
-                             f"{'in the chat' if x['in_chat'] else 'the bridge sends it after your messages'}, "
-                             f"open until {x['open_until']}")
-            parts.append("</bring_up>")
-        return "\n".join(parts)
+            parts.extend(self.bring_up_lines(item))
+        return parts
 
-    async def _default_client(self, options):
-        from claude_agent_sdk import ClaudeSDKClient
-        client = ClaudeSDKClient(options=options)
-        await client.connect()
-        return client
-
-    async def ensure_client(self):
-        from lib.desk import agent, store
-        if self.client is not None:
-            return self.client
-        with self.led.connect() as c:
-            row = c.execute("SELECT session_id, last_turn_at FROM chat_sessions WHERE chat_id=?",
-                            (str(self.chat_id),)).fetchone()
-        opts = agent.desk_options(self.runtime, self.secrets, self.turn, ctx=self.ctx,
-                                  resume=row[0] if row and row[1] else None)
-        if row and not row[1]:
-            opts.session_id = row[0]
-        self.client = await self.client_factory(opts)
-        self.client_session = row[0] if row else None
-        return self.client
-
-    async def disconnect(self):
-        if self.client is not None:
-            try:
-                await self.client.disconnect()
-            except Exception:  # noqa: BLE001
-                pass
-        self.client = None
-
-    async def typing_loop(self):
-        while True:
-            await self.tg("sendChatAction", {"chat_id": self.chat_id, "action": "typing"})
-            await self.sleep(TYPING_EVERY_S)
-
-    async def run_turn(self, item=None):
-        """One desk turn: the owner's new messages, or (``item``) one agenda item to bring up.
-        An agenda turn takes no owner message: one that arrives during it starts the next turn."""
-        from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage
-        from lib.desk import store, tools
-        owners = [] if item is not None else self.pending_owner()
-        if not owners and item is None:
-            return
-        self.loop = asyncio.get_running_loop()
-        updates = self.desk_updates()
-        reacted = [o["tg_message_id"] for o in owners if o.get("reaction")]
-        self.turn.start(chat_id=self.chat_id, owner_message_ids=[o["tg_message_id"] for o in owners],
-                        started_at=store.now_iso(), reacted=reacted)
-        self.turn.hold_cards = True
-        self.turn_item, self.turn_stopped = item, False
-        prompt = self.build_input(owners, updates, item=item)
-        typing = asyncio.create_task(self.typing_loop())
-        last_text, session_id, error = "", None, None
-        try:
-            client = await self.ensure_client()
-            await client.query(prompt)
-
-            async def consume():
-                nonlocal last_text, session_id
-                async for m in client.receive_response():
-                    if isinstance(m, AssistantMessage):
-                        t = "".join(getattr(b, "text", "") or "" for b in m.content if hasattr(b, "text"))
-                        if t.strip():
-                            last_text = t.strip()
-                    elif isinstance(m, SystemMessage) and m.subtype == "init":
-                        session_id = (m.data or {}).get("session_id") or session_id
-                    elif isinstance(m, ResultMessage):
-                        session_id = m.session_id or session_id
-                        if m.is_error:
-                            raise RuntimeError(m.result or m.subtype or "error result")
-            await asyncio.wait_for(consume(), TURN_TIMEOUT_S)
-        except asyncio.TimeoutError:
-            try:
-                await self.client.interrupt()
-            except Exception:  # noqa: BLE001
-                pass
-            error = "timeout"
-            if item is None:
-                await self.send_text("That took too long, so I stopped. Ask again, or ask me for a deep-dive.",
-                                     source="system")
-        except Exception as e:  # noqa: BLE001
-            error = f"{type(e).__name__}: {e}"
-            await self.report_error(str(e), quiet=item is not None)
-        finally:
-            typing.cancel()
-        self.turn.session_id = session_id or self.turn.session_id
-        # The trailing text (§4.4 step 4): a turn with no `say` sends its last text as the answer.
-        # A turn that sent with `say` drops it. Two live runs on 2026-10-28 showed it is a recap.
-        if not error and last_text and self.turn.said:
-            self.log({"event": "trailing_dropped", "chars": len(last_text)})
-        if not error and last_text and not self.turn.said:
-            for mid in self.turn.unreacted():
-                text = next((o["text"] for o in owners if o["tg_message_id"] == mid), "")
-                await self.quick_react(mid, text)
-            if not self.turn.unreacted():
-                # One message per turn, as with `say`: the first part only (owner, 2026-11-09).
-                parts = _chunks(last_text, tools.SAY_LIMIT)
-                if len(parts) > 1:
-                    self.log({"event": "trailing_cut", "chars": len(last_text), "parts": len(parts)})
-                for part in parts[:1]:
-                    await self.tg("sendChatAction", {"chat_id": self.chat_id, "action": "typing"})
-                    await self.send_text(_to_telegram_html(part), source="chat",
-                                         reply_to=self.turn.first_reply_to if not self.turn.said else None)
-                    self.turn.said.append(part)
-            else:
-                # The quick pick failed, so `say` checks forbid the send. Log it: the owner got no reply.
-                self.log({"event": "trailing_unsent", "reason": "unreacted", "chars": len(last_text)})
-        # The cards and Python notes the desk's tools made go after its last message, so the
-        # card is the newest message (plan §10.6). They go even after an error or a /stop: a
-        # proposed card the owner never sees could never be tapped.
-        await self.send_held()
-        stopped = item is not None and self.turn_stopped
-        if stopped:
-            # /stop in an agenda turn: the item goes back in line, and the agenda holds.
-            from lib.desk import agenda
-            with self.led.connect() as c:
-                agenda.defer(c, item["id"], hours=0, now=store.now_iso())
-                agenda.hold(c, store.iso(store.utc_now() + timedelta(hours=STOP_HOLD_H)))
-        elif item is not None and not self.turn.said:
-            # The desk said nothing (an error, a timeout, an empty turn): send the item as written.
-            await self.send_item_plain(item)
-        if not stopped:
-            await self.send_open_cards()
-        self.after_turn(owners, item, error)
-        with self.led.connect() as c:
-            ids = [o["id"] for o in owners] + [u["id"] for u in updates]
-            c.executemany("UPDATE chat_messages SET delivered_to_session=1 WHERE id=?", [(i,) for i in ids])
-            if session_id:
-                c.execute("INSERT INTO chat_sessions (chat_id, session_id, started_at, last_turn_at) VALUES (?,?,?,?) "
-                          "ON CONFLICT(chat_id) DO UPDATE SET session_id=excluded.session_id, "
-                          "last_turn_at=excluded.last_turn_at", (str(self.chat_id), session_id, store.now_iso(),
-                                                                 store.now_iso()))
-        self.turn_item = None
-        self.log({"event": "turn", "owners": len(owners), "updates": len(updates), "said": len(self.turn.said),
-                  "error": error, **({"item": item["id"]} if item is not None else {})})
-
-    def after_turn(self, owners, item, error):
-        """The agenda after a turn (§4.8). The open item counts as seen. An open item with no
-        pending card closes when the owner wrote after it came up: it needed no decision. An
-        owner turn starts the quiet window again."""
-        from lib.desk import agenda, store
-        now = store.now_iso()
-        with self.led.connect() as c:
-            op = agenda.open_item(c)
-            if op is not None:
-                agenda.mark_presented(c, op["id"])
-            if owners and not error and op is not None and op.get("opened_at") and \
-                    max(str(o["created_at"]) for o in owners) > op["opened_at"] and not agenda.pending_cards(c, op):
-                agenda.close(c, op["id"], reason="the owner wrote after it came up; it needed no decision", now=now)
-                self.log({"event": "agenda_closed", "items": [[op["id"], "answered"]]})
-        if owners:
-            self.last_owner_turn_end = self.clock()
-
-    async def send_item_plain(self, item):
-        """Send an agenda item as written (the analyst's report, the brief), in whole paragraphs."""
-        from lib.desk import agenda, tools
-        source = _ITEM_SOURCE.get(item.get("kind"), "system")
-        for m in agenda.plain_messages(item, tools.SAY_LIMIT):
-            await self.send_text(_to_telegram_html(m), source=source)
-        self.log({"event": "agenda_plain", "item": item["id"]})
-
-    async def send_held(self):
-        """Send what the desk's tools held for the end of the turn, in order: a Python note
-        (``text``) or a card (once; a card already in the chat is skipped)."""
-        held, self.turn.after = list(self.turn.after), []
-        for kind, value, card in held:
-            if kind == "text":
-                await asyncio.to_thread(self.box.send, value, source="system", delivered=1)
-            else:
-                await self.send_card_once(value, card)
-
-    async def send_open_cards(self):
-        """Send each pending card of the open item that is not in the chat yet. The desk may
-        place a card sooner with ``show_card``; this makes sure no card is left out."""
+    def bring_up_lines(self, item) -> list:
         from lib.desk import agenda
         with self.led.connect() as c:
-            it = agenda.open_item(c)
-            pids = agenda.unsent_cards(c, it)
-        for pid in pids:
-            await self.send_card_once(pid, (it.get("cards") or {}).get(str(pid)))
+            cards = agenda.card_facts(c, item)
+        out = [f'<bring_up item="{item["id"]}" priority="{agenda.PRIORITY_TEXT.get(item["priority"])}" '
+               f'kind="{item["kind"]}" ticker="{_esc(item.get("ticker") or "")}" '
+               f'ready="{self._clock(item["created_at"])}">',
+               f"title: {_esc(item['title'])}", "report:", _esc(item.get("body") or "(none)")]
+        for x in cards:
+            out.append(f"card #{x['id']}: {x['kind']}, {_esc(x['what'])}, {x['state']}, "
+                       f"{'in the chat' if x['in_chat'] else 'the bridge sends it after your messages'}, "
+                       f"open until {x['open_until']}")
+        out.append("</bring_up>")
+        return out
 
-    async def send_card_once(self, pid, card=None):
-        """Send a card that is not in the chat yet, once: a second caller at the same time,
-        or a card already sent, sends nothing."""
-        from lib.desk import proposals
-        if pid in self.cards_sending:
+    def context(self) -> list:
+        """The start of each turn: fill the desk tools' TurnState, then the context lines."""
+        from lib.desk import store
+        t = self.turn
+        if self.lines is not None:
+            # The stop line of this turn: an agenda turn also holds the agenda.
+            self.lines.stop_done = STOP_AGENDA if t.proactive else STOP_OWNER
+        owner_ids = [int(m) for m in t.msg_ids if m is not None]
+        self.ts.start(chat_id=self.chat_id, owner_message_ids=owner_ids, started_at=store.now_iso())
+        # The cards and Python notes a tool makes wait in ``ts.after`` for ``after_reply``.
+        self.ts.hold_cards = True
+        if self.deny_tools:
+            self._update_ids = []
+            return []
+        updates = self.desk_updates()
+        self._update_ids = [u["id"] for u in updates]
+        return self.blocks(updates)
+
+    # --- the agenda (§4.8) ------------------------------------------------------------
+    def next_turn(self):
+        if self.dry:
             return None
-        self.cards_sending.add(pid)
-        try:
-            with self.led.connect() as c:
-                p = proposals.get_proposal(c, pid)
-            if p is None or p.get("tg_message_id") is not None:
-                return None
-            return await asyncio.to_thread(self._send_card, pid, card)
-        finally:
-            self.cards_sending.discard(pid)
+        item = self.agenda_next()
+        if item is None:
+            return None
+        self.log({"event": "agenda_open", "item": item["id"]})
+        return NextTurn("\n".join(self.bring_up_lines(item)), token=item)
 
     def agenda_next(self):
         """Open the next agenda item when the owner is free, else None (§4.8). The owner is
@@ -611,9 +410,9 @@ class Bridge:
         (``AGENDA_FOLLOW_UP_S``) also holds the line. With an item open, only a ``now`` item
         may come up, after ``AGENDA_PREEMPT_S`` with no owner act since the open one came up."""
         from lib.desk import agenda, store
-        if self.stopping or self.taps_busy:
+        if self.stopping() or self.taps_busy():
             return None
-        t = self.clock()
+        t = self.wall()
         msg_ref = max([x for x in (self.last_owner_at, self.last_owner_turn_end) if x is not None], default=None)
         if self.last_tap_at is not None and (msg_ref is None or self.last_tap_at >= msg_ref):
             if t - self.last_tap_at < AGENDA_AFTER_TAP_S:
@@ -658,19 +457,137 @@ class Bridge:
             return False
         return any(x["priority"] == agenda.NOW for x in agenda.due(c, store.iso(now_dt)))
 
-    async def agenda_loop(self):
-        while not self.stopping:
-            await self.sleep(AGENDA_POLL_S)
-            try:
-                await self.release_held()
-            except Exception as e:  # noqa: BLE001 — the loop never stops
-                self.log({"event": "release_error", "error": f"{type(e).__name__}: {e}"})
-            try:
-                await self.maybe_turn()
-            except Exception as e:  # noqa: BLE001 — the loop never stops
-                self.log({"event": "agenda_error", "error": f"{type(e).__name__}: {e}"})
+    def agenda_recover(self):
+        """At start: an open item the owner never saw goes back in line (§4.8)."""
+        from lib.desk import agenda
+        with self.led.connect() as c:
+            back = agenda.recover(c)
+        if back is not None:
+            self.log({"event": "agenda_recovered", "item": back})
+        return back
 
-    async def release_held(self):
+    def after_turn(self, owners, item, failed):
+        """The agenda after a turn (§4.8). The open item counts as seen. An open item with no
+        pending card closes when the owner wrote after it came up: it needed no decision."""
+        from lib.desk import agenda, store
+        now = store.now_iso()
+        with self.led.connect() as c:
+            op = agenda.open_item(c)
+            if op is not None:
+                agenda.mark_presented(c, op["id"])
+            if owners and not failed and op is not None and op.get("opened_at") and \
+                    max(str(o["created_at"]) for o in owners) > op["opened_at"] and not agenda.pending_cards(c, op):
+                agenda.close(c, op["id"], reason="the owner wrote after it came up; it needed no decision", now=now)
+                self.log({"event": "agenda_closed", "items": [[op["id"], "answered"]]})
+
+    # --- after the reply (§4.4) --------------------------------------------------------
+    def after_reply(self, send, failed) -> bool:
+        """The cards and Python notes the desk's tools made go after its last bubble, so the
+        card is the newest message (plan §10.6). They go even after an error or a /stop: a
+        proposed card the owner never sees could never be tapped."""
+        from lib.desk import agenda, store
+        t = self.turn
+        item = t.token if t.proactive else None
+        if self.dry:
+            return False
+        self.send_held()
+        stopped = item is not None and t.stopped_by_owner
+        if stopped:
+            # /stop in an agenda turn: the item goes back in line, and the agenda holds.
+            with self.led.connect() as c:
+                agenda.defer(c, item["id"], hours=0, now=store.now_iso())
+                agenda.hold(c, store.iso(store.utc_now() + timedelta(hours=STOP_HOLD_H)))
+        elif item is not None and t.model_bubbles == 0:
+            # The desk said nothing (an error, a timeout, an empty turn): send the item as written.
+            self.send_item_plain(item)
+        if not stopped:
+            self.send_open_cards()
+        owner_ids = [int(m) for m in t.msg_ids if m is not None]
+        owners = self._owner_rows(owner_ids)
+        self.after_turn(owners, item, failed)
+        if not t.crashed:
+            # A crashed turn leaves its owner rows undelivered (the old bridge did the same).
+            with self.led.connect() as c:
+                ids = [o["id"] for o in owners] + list(self._update_ids)
+                c.executemany("UPDATE chat_messages SET delivered_to_session=1 WHERE id=?", [(i,) for i in ids])
+        self._update_ids = []
+        self.log({"event": "turn", "owners": len(owners), "bubbles": t.model_bubbles, "failed": failed,
+                  "crashed": t.crashed, "stopped": t.stopped_by_owner,
+                  **({"item": item["id"]} if item is not None else {})})
+        return False
+
+    def _owner_rows(self, mids):
+        if not mids:
+            return []
+        with self.led.connect() as c:
+            q = ",".join("?" * len(mids))
+            return [dict(r) for r in c.execute(
+                f"SELECT * FROM chat_messages WHERE role='owner' AND chat_id=? AND tg_message_id IN ({q}) ORDER BY id",
+                (str(self.chat_id), *mids)).fetchall()]
+
+    def send_item_plain(self, item):
+        """Send an agenda item as written (the analyst's report, the brief), in whole paragraphs."""
+        from lib.desk import agenda, tools as dtools
+        source = _ITEM_SOURCE.get(item.get("kind"), "system")
+        for m in agenda.plain_messages(item, dtools.SAY_LIMIT):
+            self.box.send(_to_telegram_html(m), source=source)
+        self.log({"event": "agenda_plain", "item": item["id"]})
+
+    def send_held(self):
+        """Send what the desk's tools held for the end of the turn, in order: a Python note
+        (``text``) or a card (once; a card already in the chat is skipped)."""
+        held, self.ts.after = list(self.ts.after), []
+        for kind, value, card in held:
+            if kind == "text":
+                self.box.send(value, source="system", delivered=1)
+            else:
+                self.send_card_once(value, card)
+
+    def send_open_cards(self):
+        """Send each pending card of the open item that is not in the chat yet."""
+        from lib.desk import agenda
+        with self.led.connect() as c:
+            it = agenda.open_item(c)
+            pids = agenda.unsent_cards(c, it)
+        for pid in pids:
+            self.send_card_once(pid, (it.get("cards") or {}).get(str(pid)))
+
+    def send_card_once(self, pid, card=None):
+        """Send a card that is not in the chat yet, once: a second caller at the same time,
+        or a card already sent, sends nothing. Only ``outbox.send_card`` sends a card: it
+        stores the ``tg_message_id`` that a tap must come from."""
+        from lib.desk import outbox, proposals
+        with self._lock:
+            if pid in self.cards_sending:
+                return None
+            self.cards_sending.add(pid)
+        try:
+            with self.led.connect() as c:
+                p = proposals.get_proposal(c, pid)
+            if p is None or p.get("tg_message_id") is not None:
+                return None
+            return outbox.send_card(self.led, self.box, self.runtime.cfg, pid, card=card)
+        finally:
+            with self._lock:
+                self.cards_sending.discard(pid)
+
+    # --- between polls -------------------------------------------------------------------
+    def on_poll(self):
+        """After each poll: wake the broker for a held order whose time came, and the
+        broker watch. Both send through the outbox; nothing returns to the library."""
+        if self.dry:
+            return []
+        try:
+            self.release_held()
+        except Exception as e:  # noqa: BLE001 — the loop never stops
+            self.log({"event": "release_error", "error": f"{type(e).__name__}: {e}"})
+        try:
+            self.check_watches()
+        except Exception as e:  # noqa: BLE001
+            self.log({"event": "watch_error", "error": f"{type(e).__name__}: {e}"})
+        return []
+
+    def release_held(self):
         """Wake the broker for each held execute job whose send time came (§10.5 check 4).
         The card loses its Cancel button, and the broker watch starts. ``released`` keeps
         one wake per job; after a restart a due job gets one more wake, which is harmless."""
@@ -689,132 +606,79 @@ class Bridge:
             self.released.add(job_id)
             self.log({"event": "release", "job": job_id, "proposal_id": pid})
             if mid:
-                await asyncio.to_thread(self.box.set_label, mid, "Approved")
-            asyncio.create_task(self.broker_watch(pid))
+                self.box.set_label(mid, "Approved")
+            self.broker_watch(pid)
         return due
 
-    async def report_error(self, text: str, *, quiet: bool = False):
-        """Log, page and tell the owner. ``quiet`` (an agenda turn) skips the owner text: the
-        bridge sends the item as written instead."""
-        from lib import market
-        kind = classify_error(text)
-        self.log({"event": "turn_error", "kind": kind, "error": str(text)[:2000]})
-        if kind == "auth":
-            if not quiet:
-                await self.send_text("My Claude login stopped working. Rotate CLAUDE_CODE_OAUTH_TOKEN "
-                                     "(see docs/DEPLOY.md).", source="system")
-            if self.page:
-                self.page("auth_error", "desk", str(text)[:300])
-            else:
-                import runner_common as rc
-                rc._maybe_alert(self.led, kind="auth_error", stage="desk", day=market.trading_day_et(),
-                                now_iso=datetime.now(timezone.utc).isoformat(), event_detail=str(text)[:300],
-                                secrets=self.secrets)
-        elif quiet:
-            return
-        elif kind == "limit":
-            await self.send_text(f"I hit a usage limit: {str(text).strip()[:300]}", source="system")
-        else:
-            first = (str(text).strip().splitlines() or ["unknown error"])[0][:300]
-            await self.send_text(f"I hit an error: {first}", source="system")
+    def broker_watch(self, pid):
+        """Check in ``BROKER_WATCH_S`` that the broker started the trade (on_poll runs it)."""
+        with self._lock:
+            self.watches.append((pid, self.wall() + BROKER_WATCH_S))
 
-    async def maybe_turn(self):
-        """Start the next turn: the owner's messages first, else one agenda item. No await
-        runs between the check and the start, so two turns never run at once. No turn starts
-        while a tap runs: a Confirm's follow-up card must join its item first."""
-        if self.turn_task is not None and not self.turn_task.done():
-            return
-        if self.taps_busy:
-            return
-        item = None
-        if not self.pending_owner():
-            item = self.agenda_next()
-            if item is None:
-                return
-        self.turn_task = asyncio.create_task(self._turn(item))
-        # Messages that arrived during this turn start the next one at once.
-        self.turn_task.add_done_callback(lambda _t: asyncio.ensure_future(self.maybe_turn()))
+    def check_watches(self):
+        """The broker watches that are due: a note when the broker has not started the trade."""
+        now = self.wall()
+        with self._lock:
+            due = [w for w in self.watches if w[1] <= now]
+            self.watches = [w for w in self.watches if w[1] > now]
+        out = []
+        for pid, _ in due:
+            with self.led.connect() as c:
+                row = c.execute("SELECT 1 FROM broker_jobs WHERE kind='execute' AND proposal_id=? AND "
+                                "status != 'queued'", (pid,)).fetchone()
+            if not row:
+                self.send_text(f"The broker has not started #{pid} yet.", source="system")
+                out.append(pid)
+        return out
 
-    async def _turn(self, item):
-        """``run_turn``, with a last net for an agenda turn: if the turn fails before the desk
-        said anything, the bridge sends the item as written and its cards."""
-        try:
-            await self.run_turn(item=item)
-        except Exception as e:  # noqa: BLE001
-            self.log({"event": "turn_crash", "error": f"{type(e).__name__}: {e}",
-                      **({"item": item["id"]} if item is not None else {})})
-            self.turn_item = None
-            if item is not None and not self.turn.said:
-                await self.send_item_plain(item)
-                await self.send_open_cards()
-                self.after_turn([], item, "crash")
-
-    # --- taps (§4.6) ---------------------------------------------------------------
-    async def _tap_task(self, cbq, offline):
-        """A tap from the poll loop. ``handle_update`` counted it in ``taps_busy`` at once."""
-        try:
-            await self.handle_tap(cbq, offline=offline)
-        finally:
-            self.taps_busy -= 1
-            asyncio.ensure_future(self.maybe_turn())
-
-    async def handle_tap(self, cbq, *, offline: bool):
-        if cbq.get("data") == "noop":
+    # --- taps (§4.6) -----------------------------------------------------------------------
+    def on_tap(self, data, tap) -> bool:
+        """A tap on a desk button. telegrammar checked the owner and the chat
+        (``tap_authorised``); ``approvals.handle_tap`` checks them again, with the message,
+        the nonce, the state and the expiry. ``tap.stale``: the chat was offline when the tap
+        came, so nothing runs."""
+        from lib.desk import approvals, store
+        if data == "noop":
             # A label button ("Approved", "Approved, sends Thu 9:40 AM ET"): nothing to do.
-            await self.tg("answerCallbackQuery", {"callback_query_id": cbq.get("id")})
-            return {"noop": True}
-        if offline:
-            await self.tg("answerCallbackQuery", {"callback_query_id": cbq.get("id"), "show_alert": True,
-                                                  "text": "I was offline when you tapped. Tap again."})
-            return {"offline": True}
-        # No agenda item comes up while a tap runs: its follow-up card must join the open item first.
-        self.taps_busy += 1
-        self.last_tap_at = self.clock()
-        try:
-            return await self._handle_tap(cbq)
-        finally:
-            self.taps_busy -= 1
-            self.last_tap_at = self.clock()
-
-    async def _handle_tap(self, cbq):
-        from lib.desk import agenda, approvals, store
-        cid = cbq.get("id")
-        frm = (cbq.get("from") or {}).get("id")
-        msg = cbq.get("message") or {}
-        chat_id = (msg.get("chat") or {}).get("id")
+            tap.answer()
+            return True
+        if tap.stale:
+            tap.answer(OFFLINE, alert=True)
+            self.log({"event": "tap_offline", "message_id": tap.message_id})
+            return True
         self.last_owner_wall = store.now_iso()
-        res = await asyncio.to_thread(
-            approvals.handle_tap, self.led, self.runtime.cfg, callback_data=cbq.get("data"), from_id=frm,
-            chat_id=chat_id, message_id=msg.get("message_id"), owner_ids=self.owner_ids)
-        # A tap that leaves the card as it was answers with a popup: a toast is gone in two
-        # seconds, and the owner reads a refused tap as a dead button.
-        answer = {"callback_query_id": cid, "text": str(res["answer"])[:200]}
-        if res.get("alert") or (not res.get("label") and not res.get("buttons")):
-            answer["show_alert"] = True
-        await self.tg("answerCallbackQuery", answer)
-        await self._after_decision(res, msg.get("message_id"))
-        self.log({"event": "tap", "result": {k: res.get(k) for k in ("answer", "label", "ok", "proposal_id")}})
-        return res
+        try:
+            res = approvals.handle_tap(self.led, self.runtime.cfg, callback_data=data, from_id=tap.from_id,
+                                       chat_id=tap.chat_id, message_id=tap.message_id, owner_ids=self.owner_ids)
+            # A tap that leaves the card as it was answers with a popup: a toast is gone in two
+            # seconds, and the owner reads a refused tap as a dead button.
+            alert = bool(res.get("alert") or (not res.get("label") and not res.get("buttons")))
+            tap.answer(str(res["answer"])[:200], alert=alert)
+            self._after_decision(res, tap.message_id)
+            self.log({"event": "tap", "result": {k: res.get(k) for k in ("answer", "label", "ok", "proposal_id")}})
+        finally:
+            self.last_tap_at = self.wall()
+        return True
 
-    async def _after_decision(self, res, card_message_id, *, hold_messages=False):
+    def _after_decision(self, res, card_message_id, *, hold_messages=False):
         """What a decision (a tap or the owner's words) names: the card's new buttons or
         label, the triggers, the messages, the relabels and the follow-up cards. With
         ``hold_messages`` (a decision from the desk's tool) the notes wait for the end of the
         turn, after the desk's message."""
         from lib.desk import agenda, store
         if res.get("buttons") and card_message_id:
-            await asyncio.to_thread(self.box.set_buttons, card_message_id, res["buttons"])
+            self.box.set_buttons(card_message_id, res["buttons"])
         elif res.get("label") and card_message_id:
-            await asyncio.to_thread(self.box.set_label, card_message_id, res["label"])
+            self.box.set_label(card_message_id, res["label"])
         for t in res.get("touch", []):
             store.touch_trigger(self.runtime.root, t)
         for m in res.get("messages", []):
             if hold_messages:
-                self.turn.after.append(("text", m, None))
+                self.ts.after.append(("text", m, None))
             else:
-                await self.send_text(m, source="proposal")
+                self.send_text(m, source="proposal")
         for old in res.get("superseded", []) or []:
-            await self._relabel(old)
+            self._relabel(old)
         if res.get("cards") and res.get("proposal_id"):
             # The trade card after a Confirm joins the item of the change, so the item stays
             # open until the owner taps the trade too.
@@ -825,160 +689,297 @@ class Bridge:
                         agenda.attach(c, it["id"], pid)
         for pid in res.get("cards", []):
             if hold_messages:
-                self.turn.after.append(("card", pid, None))
+                self.ts.after.append(("card", pid, None))
             else:
-                await self.send_card_once(pid)
+                self.send_card_once(pid)
         with self.led.connect() as c:
             closed = agenda.refresh(c, store.now_iso())
         if closed:
             self.log({"event": "agenda_closed", "items": closed})
         if res.get("ok") and "broker" in res.get("touch", []) and res.get("proposal_id"):
-            asyncio.create_task(self.broker_watch(res["proposal_id"]))
+            self.broker_watch(res["proposal_id"])
+
+    def _relabel(self, pid):
+        from lib.desk import proposals
+        with self.led.connect() as c:
+            p = proposals.get_proposal(c, pid)
+        if p and p.get("tg_message_id"):
+            label = f"Replaced by #{p['superseded_by']}" if p.get("superseded_by") else "Replaced"
+            self.box.set_label(p["tg_message_id"], label)
 
     # --- decisions in words (owner, 2026-11-09) -------------------------------------
-    async def decide_words(self, chat_id, message_id, from_id, *, reply_to=None) -> bool:
+    def decide_words(self, msg) -> bool:
         """A typed "yes, approve" or "cancel" on a card. Python reads the words
         (``approvals.handle_words``). A message that is only the decision ends here: it gets a
         reaction and no desk turn. A message with more in it ("approve it, and what about
         NVDA") is decided here, then the desk answers the rest. Returns True when the desk
-        has nothing left to answer."""
+        has nothing left to answer. In a private chat the chat id is the owner's user id
+        (telegrammar ``authorised``)."""
         from lib.desk import approvals, store
-        res = await asyncio.to_thread(
-            approvals.handle_words, self.led, self.runtime.cfg, chat_id=chat_id, owner_message_id=message_id,
-            from_id=from_id, owner_ids=self.owner_ids, reply_to=reply_to)
+        res = approvals.handle_words(self.led, self.runtime.cfg, chat_id=msg.chat_id,
+                                     owner_message_id=int(msg.message_id), from_id=msg.chat_id,
+                                     owner_ids=self.owner_ids, reply_to=msg.reply_to_id)
         if res is None:
             return False
         self.last_owner_wall = store.now_iso()
-        self.taps_busy += 1
-        self.last_tap_at = self.clock()
         try:
-            await self._after_decision(res, res.get("card_message_id"))
+            self._after_decision(res, res.get("card_message_id"))
         finally:
-            self.taps_busy -= 1
-            self.last_tap_at = self.clock()
-        with self.led.connect() as c:
-            row = c.execute("SELECT text FROM chat_messages WHERE role='owner' AND chat_id=? AND tg_message_id=?",
-                            (str(chat_id), int(message_id))).fetchone()
-        pure = approvals.words_intent(row[0] if row else "").get("pure")
+            self.last_tap_at = self.wall()
+        pure = approvals.words_intent(msg.text).get("pure")
         self.log({"event": "words_decision", "pure": pure,
                   "result": {k: res.get(k) for k in ("answer", "ok", "proposal_id", "intent")}})
         if not pure:
             return False
-        emoji = "👍" if res.get("ok") else "🤔"
-        await self.tg("setMessageReaction", {"chat_id": chat_id, "message_id": message_id,
-                                             "reaction": [{"type": "emoji", "emoji": emoji}]})
+        emoji = "\U0001f44d" if res.get("ok") else "\U0001f914"
+        msg.react(emoji)
         with self.led.connect() as c:
             c.execute("UPDATE chat_messages SET delivered_to_session=1, reaction=?, reacted_at=? "
                       "WHERE chat_id=? AND tg_message_id=?",
-                      (emoji, store.now_iso(), str(chat_id), int(message_id)))
+                      (emoji, store.now_iso(), str(msg.chat_id), int(msg.message_id)))
         return True
 
     def approve_by_words(self, proposal_id, owner_message_id) -> dict:
-        """The desk's ``approve_card`` tool, run in the tool's worker thread. The desk names the
-        card and the owner message; Python checks that the message is the owner's, in this
-        turn, and says yes (or no) in its own words. Returns what the tool tells the desk."""
+        """The desk's ``approve_card`` tool, on the chat's tool thread. The desk names the card
+        and the owner message; Python checks that the message is the owner's, in this turn,
+        and says yes (or no) in its own words. Returns what the tool tells the desk."""
         from lib.desk import approvals
-        if int(owner_message_id) not in (self.turn.owner_message_ids or []):
+        if int(owner_message_id) not in (self.ts.owner_message_ids or []):
             return {"ok": False, "error": f"message {owner_message_id} is not an owner message of this turn"}
-        # A private chat with the owner: its chat id is the owner's user id (``accepted``).
         res = approvals.handle_words(self.led, self.runtime.cfg, chat_id=self.chat_id,
                                      owner_message_id=int(owner_message_id), from_id=self.chat_id,
                                      owner_ids=self.owner_ids, proposal_id=int(proposal_id), from_desk=True)
         if res is None:
             return {"ok": False, "error": "the owner's message does not say yes or no to a card in plain words; "
                                           "ask them in one short line"}
-        fut = asyncio.run_coroutine_threadsafe(self._after_decision(res, res.get("card_message_id"),
-                                                                    hold_messages=True), self.loop)
-        fut.result(timeout=60)
+        self._after_decision(res, res.get("card_message_id"), hold_messages=True)
         self.log({"event": "words_decision", "via": "desk",
                   "result": {k: res.get(k) for k in ("answer", "ok", "proposal_id", "intent")}})
         return {"ok": bool(res.get("ok")), "proposal_id": res.get("proposal_id"), "intent": res.get("intent"),
                 "result": res.get("answer"),
                 "note": "Python sends the owner the exact result after your message. Do not repeat it."}
 
-    async def _relabel(self, pid):
-        from lib.desk import proposals
-        with self.led.connect() as c:
-            p = proposals.get_proposal(c, pid)
-        if p and p.get("tg_message_id"):
-            label = f"Replaced by #{p['superseded_by']}" if p.get("superseded_by") else "Replaced"
-            await asyncio.to_thread(self.box.set_label, p["tg_message_id"], label)
-
-    def _send_card(self, pid, card=None):
-        from lib.desk import outbox
-        return outbox.send_card(self.led, self.box, self.runtime.cfg, pid, card=card)
-
-    async def broker_watch(self, pid):
-        await self.sleep(BROKER_WATCH_S)
-        with self.led.connect() as c:
-            row = c.execute("SELECT 1 FROM broker_jobs WHERE kind='execute' AND proposal_id=? AND status != 'queued'",
-                            (pid,)).fetchone()
-        if not row:
-            await self.send_text(f"The broker has not started #{pid} yet.", source="system")
-
-    # --- the loops -----------------------------------------------------------------
-    async def poll_once(self):
+    # --- the ledger mirror ----------------------------------------------------------------
+    def on_sent(self, chat_id, text, kind, message_ids):
+        """Each bubble the library sent goes into ledger ``chat_messages`` (the chat log)."""
         from lib.desk import store
-        off = self.state("tg_offset")
-        params = {"timeout": LONG_POLL_SEC, "allowed_updates": ["message", "callback_query"]}
-        if off is not None:
-            params["offset"] = int(off)
-        res = await self.tg("getUpdates", params)
-        if not res or not res.get("ok"):
-            await self.sleep(5)
-            return []
-        now = self.wall()
-        prev = store.parse_ts(self.state("last_poll_at"))
-        offline = prev is None or (now - prev).total_seconds() > OFFLINE_TAP_S
-        self.set_state("last_poll_at", store.iso(now))
-        updates = res.get("result") or []
-        for u in updates:
-            try:
-                await self.handle_update(u, offline=offline)
-            except Exception as e:  # noqa: BLE001 — one bad update never stops the loop
-                self.log({"event": "update_error", "error": f"{type(e).__name__}: {e}"})
-        return updates
-
-    async def idle_check(self):
-        if self.client is not None and self.last_owner_at is not None and \
-                self.clock() - self.last_owner_at > IDLE_DISCONNECT_S and \
-                (self.turn_task is None or self.turn_task.done()):
-            await self.disconnect()
-
-    def agenda_recover(self):
-        """At start: an open item the owner never saw goes back in line (§4.8)."""
-        from lib.desk import agenda
+        if self.dry or str(chat_id) != str(self.chat_id):
+            return
+        source = "chat" if kind in ("reply", "interim") else "system"
         with self.led.connect() as c:
-            back = agenda.recover(c)
-        if back is not None:
-            self.log({"event": "agenda_recovered", "item": back})
-        return back
+            store.insert_desk_message(c, chat_id=chat_id, text=text, source=source, now=store.now_iso(),
+                                      tg_message_id=(message_ids or [None])[-1], delivered=1)
 
-    async def run(self):
-        self.log({"event": "start", "desk_model": self.runtime.desk_model})
-        self.agenda_recover()
-        self.agenda_task = asyncio.create_task(self.agenda_loop())
-        while not self.stopping:
-            await self.poll_once()
-            await self.maybe_turn()
-            await self.idle_check()
+    def on_reaction(self, chat_id, message_id, emoji):
+        from lib.desk import store
+        if self.dry:
+            return
+        with self.led.connect() as c:
+            c.execute("UPDATE chat_messages SET reaction=?, reacted_at=? WHERE chat_id=? AND tg_message_id=?",
+                      (emoji, store.now_iso(), str(chat_id), int(message_id)))
+
+    # --- failures (§4.7) ----------------------------------------------------------------
+    def on_error(self, exc):
+        """A failed turn: log it, page on a login failure, and give the owner's line. An
+        agenda turn gets no line (the bridge sends the item as written). A stop gets the
+        library's own line."""
+        from lib import market
+        text = str(exc)
+        kind = classify_error(text)
+        agent_kind = getattr(exc, "kind", "failed")
+        self.log({"event": "turn_error", "kind": kind, "agent_kind": agent_kind, "error": text[:2000]})
+        if kind == "auth":
+            if self.page:
+                self.page("auth_error", "desk", text[:300])
+            else:
+                import runner_common as rc
+                rc._maybe_alert(self.led, kind="auth_error", stage="desk", day=market.trading_day_et(),
+                                now_iso=datetime.now(timezone.utc).isoformat(), event_detail=text[:300],
+                                secrets=self.secrets)
+        if agent_kind == "stopped" or self.turn.proactive:
+            return None
+        if kind == "auth":
+            return ROTATE
+        if kind == "limit":
+            return f"I hit a usage limit: {text.strip()[:300]}"
+        if agent_kind == "timeout":
+            return TOO_LONG
+        first = (text.strip().splitlines() or ["unknown error"])[0][:300]
+        return f"I hit an error: {first}"
 
 
-def _tg_api(token, method, params):
-    from lib import telegram
-    return telegram.api(token, method, params, timeout=LONG_POLL_SEC + 15 if method == "getUpdates" else 20)
+# --- the builder (run and ask) -----------------------------------------------------------
+
+def child_env(runtime) -> dict:
+    """The env that each `claude` child gets on top of the scrubbed env (agent.py:180-181)."""
+    from lib.desk import agent
+    env = {"CLAUDE_CONFIG_DIR": agent.DESK_CONFIG_DIR, "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false"}
+    if runtime.config_dir and runtime.config_dir != agent.DESK_CONFIG_DIR and \
+            not runtime.config_dir.endswith("claude-config"):
+        env["CLAUDE_CONFIG_DIR"] = runtime.config_dir
+    return env
+
+
+class _Sink:
+    """The bridge log as the telegrammar trace sink: every record is one JSON line."""
+
+    def __init__(self, tools: DeskTools):
+        self.tools = tools
+        self.turns = []        # the chat.turn records, for the ask exit code
+
+    def emit(self, kind, severity, fields):
+        rec = dict(fields)
+        if isinstance(rec.get("prompt"), str):
+            rec["prompt"] = rec["prompt"][:4000]
+        self.tools.log({"event": kind, "severity": severity, **rec})
+
+    @contextlib.contextmanager
+    def span(self, kind, severity, new_trace, fields):
+        rec = dict(fields)
+        started = time.monotonic()
+        try:
+            yield rec
+        except BaseException as exc:
+            rec["error"] = f"{type(exc).__name__}: {exc}"
+            raise
+        finally:
+            rec["duration_ms"] = round((time.monotonic() - started) * 1000, 1)
+            if kind == "chat.turn":
+                self.turns.append(rec)
+            self.emit(kind, "WARNING" if "error" in rec or "agent_error" in rec else severity, rec)
+
+
+def build(runtime, secrets, *, telegram=True, led=None, transport=None, page=None, log_path=None,
+          state_dir=None, api=None, claude_bin=None, wall=time.time, deny_tools=False, dry=False,
+          agent_runtime=None, tap_stale_s=OFFLINE_TAP_S, peek_every_s=2.0, react_model=None):
+    """The one builder of ``run`` and ``ask``: the same Config, DeskTools and ClaudeCLI.
+    ``telegram=None`` makes a terminal chat (``ask``). Returns the Chat; ``chat.tools`` is
+    the DeskTools and ``chat.sink`` the trace sink."""
+    from lib.desk import agent, store
+    from lib.ledger import Ledger
+    from lib.prompts import load_prompt
+    led = led or Ledger(runtime.ledger_db)
+    lines = Lines(not_authorized=NOT_AUTHORIZED, stop_done=STOP_OWNER, stop_idle=STOP_IDLE)
+    tools = DeskTools(runtime=runtime, secrets=secrets, led=led, transport=transport, page=page,
+                      log_path=log_path, lines=lines, deny_tools=deny_tools, dry=dry)
+
+    def offset_load():
+        v = tools.state("tg_offset")
+        return int(v) if v not in (None, "") else None
+
+    def poll_time_load():
+        dt = store.parse_ts(tools.state("last_poll_at"))
+        return dt.timestamp() if dt else None
+
+    def poll_time_save(t):
+        tools.set_state("last_poll_at", store.iso(datetime.fromtimestamp(float(t), tz=timezone.utc)))
+
+    kw = {"api": api} if api else {}
+    cfg = Config(name="quiver", token=secrets.telegram_bot_token or "unset", owner_chats=tuple(secrets.owner_ids),
+                 state_dir=state_dir or Path(runtime.ledger_db).parent / "chat",
+                 persona=load_prompt("desk"), about="Quiver, an investing desk, to its owner",
+                 model=runtime.desk_model, claude_bin=claude_bin or runtime.claude_bin or "claude",
+                 timeout_s=TURN_TIMEOUT_S, react_model=react_model or runtime.classifier_model, stale_s=STALE_S,
+                 backlog_s=BACKLOG_S, intake="at_least_once",
+                 offset_load=offset_load, offset_save=lambda n: tools.set_state("tg_offset", int(n)),
+                 poll_time_load=poll_time_load, poll_time_save=poll_time_save, poll_s=LONG_POLL_SEC,
+                 server_name="desk", max_turns=agent.DESK_MAX_TURNS, child_env=child_env(runtime),
+                 builtin_tools=("WebSearch",), taps_during_turn=True, messages_during_turn=True,
+                 show_message_ids=True, tap_stale_s=tap_stale_s, peek_every_s=peek_every_s, lines=lines,
+                 sources={"system": " (Python note)", "proposal": " (card)", "analyst": " (analyst)",
+                          "monitor": " (monitor)", "brief": " (brief)", "execution": " (broker)"}, **kw)
+    sink = _Sink(tools)
+    trace.set_sink(sink.emit, span=sink.span)
+    chat = Chat(cfg, tools, runtime=agent_runtime, telegram=telegram, wall=wall,
+                log=lambda text: print(text, flush=True))
+    chat.sink = sink
+    return chat
+
+
+def seed_history(chat) -> int:
+    """At first start, when chat.db has no rows: copy the last day of ledger ``chat_messages``
+    into chat.db, so the first turn has history. An owner row also gets an intake row with
+    its Telegram id, so a re-delivered update is dropped: ``answered`` when the old bridge
+    delivered it, ``queued`` (it runs once) when not. telegrammar has no public call for it."""
+    from lib.desk import store
+    tools = chat.tools
+    mem = chat.memory
+    db = mem._db()
+    if db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] or mem.kv_get("quiver_seeded"):
+        return 0
+    since = store.iso(store.utc_now() - timedelta(days=1))
+    with tools.led.connect() as c:
+        rows = [dict(r) for r in c.execute(
+            "SELECT * FROM chat_messages WHERE chat_id=? AND created_at >= ? ORDER BY id",
+            (str(tools.chat_id), since)).fetchall()]
+    n = 0
+    for r in rows:
+        dt = store.parse_ts(r["created_at"])
+        ms = int(dt.timestamp() * 1000) if dt else int(time.time() * 1000)
+        owner = r["role"] == "owner"
+        db.execute("INSERT INTO messages(time_ms, who, source, status, text, chat_id, tg_id, done_ms) "
+                   "VALUES(?, ?, ?, 'sent', ?, ?, ?, ?)",
+                   (ms, "owner" if owner else mem.bot_name, "chat" if owner else (r["source"] or "chat"),
+                    r["text"], r["chat_id"], r["tg_message_id"], ms))
+        if owner and r["tg_message_id"] is not None:
+            db.execute("INSERT OR IGNORE INTO intake(time_ms, chat_id, tg_id, text, reply_to_id, reply_text, "
+                       "date_s, status) VALUES(?, ?, ?, ?, NULL, NULL, ?, ?)",
+                       (ms, r["chat_id"], int(r["tg_message_id"]), r["text"], ms / 1000,
+                        "answered" if r["delivered_to_session"] else "queued"))
+        n += 1
+    mem.kv_set("quiver_seeded", int(time.time()))
+    tools.log({"event": "seeded", "rows": n})
+    return n
+
+
+def ask(text, *, runtime=None, secrets=None, deny_tools=False, claude_bin=None) -> int:
+    """One desk turn in the terminal (P2): the same builder as ``run``, no Telegram, no
+    agenda, no ledger marks. Exits non-zero when the turn failed."""
+    from lib.desk import agent
+    runtime = runtime or agent.Runtime.from_env()
+    secrets = secrets or agent.Secrets.from_env()
+    agent.scrub_process_env()
+    import shutil
+    import tempfile
+    # A chat.db of its own: ``ask`` never opens the chat.db of the running service.
+    state = tempfile.mkdtemp(prefix="quiver-ask-")
+    chat = build(runtime, secrets, telegram=None, dry=True, deny_tools=deny_tools, claude_bin=claude_bin,
+                 state_dir=Path(state))
+    try:
+        printed = chat.ask(text)
+    finally:
+        chat.close()
+        shutil.rmtree(state, ignore_errors=True)
+    rec = chat.sink.turns[-1] if chat.sink.turns else {}
+    bad = rec.get("agent_error") or rec.get("error")
+    print(json.dumps({"event": "ask", "bubbles": printed, "agent_error": bad}, default=str), flush=True)
+    return 1 if bad or not printed else 0
 
 
 def main(argv) -> int:
     from lib.desk import agent
+    if argv[:1] == ["ask"]:
+        rest = argv[1:]
+        deny = rest[:1] == ["--deny-tools"]
+        if deny:
+            rest = rest[1:]
+        if not " ".join(rest).strip():
+            print("usage: chat_bridge.py ask [--deny-tools] TEXT", file=sys.stderr)
+            return 2
+        return ask(" ".join(rest), deny_tools=deny)
     runtime = agent.Runtime.from_env()
     secrets = agent.Secrets.from_env()
     agent.scrub_process_env()
     if not secrets.telegram_bot_token or not secrets.owner_ids:
         print(json.dumps({"event": "idle", "note": "TELEGRAM_BOT_TOKEN or TELEGRAM_ALLOWED_CHAT_IDS unset"}))
         return 0
-    bridge = Bridge(runtime=runtime, secrets=secrets)
-    asyncio.run(bridge.run())
+    # The reaction model runs `claude` too, with no env of its own: it reads the config dir here.
+    os.environ.update(child_env(runtime))
+    chat = build(runtime, secrets)
+    chat.tools.log({"event": "start", "desk_model": runtime.desk_model})
+    seed_history(chat)
+    chat.tools.agenda_recover()
+    chat.serve()
     return 0
 
 

@@ -29,32 +29,27 @@ endpoint, no phone number, and no SMS registration.
 
 ### The reaction
 
-The desk puts one reaction on each of your messages. It picks the emoji for what the
-message says (for example 🤔 on a hard question, 🔥 on good news, 🫡 on an instruction). It
-never uses a fixed emoji.
+The chat runs on telegrammar (a shared chat library; see "The chat library" below). It puts
+one reaction on each of your messages. telegrammar's reactor picks the emoji for what the
+message says (the classifier model, `QUIVER_CLASSIFIER_MODEL`), from the emoji that Telegram
+allows as reactions. The desk has no `react` tool.
 
-- The `react` tool accepts only the 73 emoji that Telegram allows as reactions
-  (`lib/desk/reactions.py`). For any other emoji, the tool returns the allowed set, and the
-  model picks again.
-- The `say` tool refuses to send until `react` has run for each owner message in the turn.
-  A Telegram error on the reaction still counts, so a failed reaction never blocks a reply.
-- A message that arrives while a turn runs gets a quick reaction from the classifier model
-  (`QUIVER_CLASSIFIER_MODEL`, no tools, 10 s limit). If the quick pick fails, the next turn
-  reacts as usual.
-- The bridge records each choice in `chat_messages.reaction`.
+- A typed decision ("yes, approve") that Python decides gets 👍 when it acts and 🤔 when it is
+  refused. The reactor does not replace that reaction.
+- The bridge records each reaction in `chat_messages.reaction`.
 
 ### Short messages
 
-- The desk sends each message with the `say` tool. One call is one Telegram message.
-- `say` refuses text over 1,200 characters and tells the model to split it.
-- The outbox waits at least 0.8 s between messages to one chat.
-- The bridge sends the typing action every 4 seconds while a turn runs.
-- The first message of a turn replies to your newest message.
-- Text the model writes after its last `say` is not sent: it is a recap. A turn with no `say`
-  sends its text as the answer.
-- The bridge converts markdown to Telegram HTML. An agenda item sent as written uses the same
-  converter: HTML from a model reaches you as text, and a link always shows its URL. If
-  Telegram rejects the HTML, the bridge sends the message again as plain text.
+- The desk's reply is the message. telegrammar splits it into short bubbles (one paragraph is
+  one bubble). The desk has no `say` tool.
+- Model text goes out as plain text, with no `parse_mode`: HTML from a model reaches you as
+  text, and a link always shows its URL.
+- Python's notes and cards go through the outbox (`lib/desk/outbox.py`), which waits at least
+  0.8 s between messages to one chat. A card the desk makes in a turn goes out after the
+  desk's last bubble, so the card is the newest message.
+- telegrammar sends the typing action while a turn runs.
+- An agenda item sent as written (the desk said nothing, or its turn failed) uses the
+  outbox's renderer (`render_model_text`).
 
 ### One thing at a time (the agenda)
 
@@ -102,8 +97,8 @@ The desk and the analyst write for a reader with no finance training, and they t
 partner, not a report. Their prompts (`prompts/desk.md`, `prompts/analyst.md`) follow the
 agent-persona skill's written voice: lead with the view, give the one or two facts that
 explain it and what they mean for you, use full connected sentences, and end with the one
-thing the desk needs from you. No labels ("Good:", "Value:"): `say` and `report` refuse a line
-or a sentence that starts with one. No counters, no recaps. Words
+thing the desk needs from you. No labels ("Good:", "Value:"): `report` refuses a line or a
+sentence that starts with one, and the prompts forbid them. No counters, no recaps. Words
 stay common and sentences short, but a thought is never chopped into fragments. A finance
 term gets a plain explanation the first time it appears in a message, and the prompts name
 one word for each idea (for example "what one share is worth", not "fair value"). The cards
@@ -156,13 +151,36 @@ messages follow it:
 The bridge escapes `<` and `>` in all embedded text, so quoted text cannot forge a tag. The
 desk does not repeat an update unless you ask.
 
-### Sessions
+### Turns and memory
 
-The bridge keeps one Claude Agent SDK session connected while you chat, so a turn starts
-without a process start. After 30 minutes with no message, it disconnects. Your next
-message resumes the same session. `chat_sessions` stores the session id. The SDK stores the
-transcript under `/opt/quiver/state/claude-desk/projects/`. Claude Code compacts a long
-session. Nothing is lost: the desk retrieves each fact from the research memory with tools.
+Each turn is one `claude -p` process (telegrammar's `ClaudeCLI`), with the desk tools over
+MCP (server name `desk`) and the `WebSearch` built-in. There is no resident session. The
+turn input holds the conversation of the last day from telegrammar's `chat.db`
+(`state/chat/chat.db`), the context blocks (`desk_updates`, `owner_rules`, `lessons`, the
+agenda, `bring_up`), and your new messages with their message ids. The desk retrieves each
+older fact from the research memory with tools.
+
+- **Intake** (`at_least_once`): each owner message is stored in `chat.db` before the offset
+  moves, and in `chat_messages`. A crash in a turn leaves the message for the next start.
+- **During a turn:** a tap runs at once. A message is read at once, so a typed decision acts
+  at once; other text joins the next turn.
+- **Offline taps:** a tap in the first batch after more than 60 s with no good poll (the poll
+  time is in `bridge_state.last_poll_at`) gets "I was offline when you tapped. Tap again." and
+  changes nothing.
+- **First start:** the bridge copies the last day of `chat_messages` into `chat.db` once.
+
+### The chat library
+
+`deploy/runner/chat_bridge.py` makes a telegrammar `Chat`. `DeskTools` (a telegrammar
+`Toolbox`, in `chat_bridge.py`) holds the desk tools and the hooks: commands, taps, typed
+decisions, the agenda, the context blocks, and the mirror to `chat_messages`. Only
+`approvals.handle_tap` and `approvals.handle_words` approve a card. A card goes out only
+through `outbox.send_card`.
+
+- `python deploy/runner/chat_bridge.py ask "TEXT"` runs one desk turn in the terminal with the
+  service's own builder. Nothing goes to Telegram. It exits non-zero on an agent error.
+- The live healthcheck's `chat_tools` check runs `ask --deny-tools "reply with exactly:
+  CHAT_OK"`.
 
 ### Errors
 
@@ -180,7 +198,7 @@ Python answers these without a model turn:
 | Command | Effect |
 |---|---|
 | `/status` | Snapshot age, pending proposals, the agenda counts, the last monitor run, the halt state, and the Robinhood login state. |
-| `/clear` (also `/reset`, `/new`) | Starts a new SDK session. The research memory and `chat_messages` stay. |
+| `/clear` (also `/reset`, `/new`) | Empties the conversation history in `chat.db`. The research memory and `chat_messages` stay. |
 | `/stop` | Stops the running turn. |
 
 `/help` and `/start` give a one-line summary of the desk and these commands.
@@ -210,8 +228,7 @@ and your rules).
 
 | Tool | Role | Effect |
 |---|---|---|
-| `react` | D | Sets the reaction on an owner message. |
-| `say` | D | Sends one message. |
+| `remember`, `forget` | D | telegrammar's memory tools: a short note in `chat.db` that each turn reads. |
 | `report` | A | Files the analyst's report on the job's agenda item. Sends nothing. |
 | `bring_up_next` | D | Opens the next agenda item and returns its report and cards. Only after you spoke in the turn. |
 | `close_item` | D | Closes the agenda item you dealt with. Its card stays open until you tap it or it expires. |

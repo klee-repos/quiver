@@ -6,10 +6,10 @@ Every case bills the subscription token. Run ``tests/run_e2e.sh --live`` before 
 after a prompt change.
 
 Each case uses a temp root made by the real ``desk-seed`` (ANET and CEG loaded from the
-captured SEC files), the real tool server, a ``FakeTelegram`` that replays the captured Bot API
-answers, and a temp ``CLAUDE_CONFIG_DIR``. No broker. ``WebSearch`` is not a desk tool.
+captured SEC files), the real tool server, telegrammar's ``FakeTelegram`` for the chat (the workers' outbox
+replays the captured Bot API answers), and a temp ``CLAUDE_CONFIG_DIR``. No broker. ``WebSearch`` is not a desk tool.
 
-  * desk_turn: one real desk turn (``QUIVER_DESK_MODEL``) through ``chat_bridge.Bridge``.
+  * desk_turn: one real desk turn (``QUIVER_DESK_MODEL``) through ``chat_bridge.build`` (telegrammar, one ``claude -p`` per turn).
   * ladder: the owner asks for the multiples of sales at three prices. The desk calls
     ``price_ladder``, and each multiple it states comes from that tool's result.
   * deep_dive: the seed's ANET ``deep_dive`` job (``QUIVER_ANALYST_MODEL``) through
@@ -33,7 +33,6 @@ Run one case: ``QUIVER_LIVE_E2E=1 .venv/bin/python tests/test_e2e_desk_live.py d
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import json
 import os
@@ -109,105 +108,104 @@ def build_runtime(root):
     return runtime, secrets
 
 
-class Recorder:
-    """Wraps the real ``ClaudeSDKClient`` and records the name of every tool call."""
+class LiveChat:
+    """The real chat (``chat_bridge.build``) with the real ``claude``, on telegrammar's
+    FakeTelegram (a Bot API on loopback). It records the name and the result of every desk tool
+    call, and the library's ``chat.turn`` records."""
 
-    def __init__(self, inner):
-        self.inner = inner
-        self.tools = []
-        self.results = []
-        self.names = {}       # tool_use_id -> tool name
-        self.outputs = []     # (tool name, result text)
+    def __init__(self, root, runtime, secrets):
+        import chat_bridge
+        from telegrammar.testing import FakeTelegram as BotAPI
+        self.fake = BotAPI(token="x", chat_id=str(OWNER), hold_s=0.05).start()
+        self.tools, self.outputs = [], []
+        self.chat = chat_bridge.build(runtime, secrets, led=root.led(), api=self.fake.url, transport=self._post,
+                                      state_dir=root.path / "state" / "chat", tap_stale_s=10 ** 9)
+        self.desk = self.chat.tools
+        real = self.desk._desk_call
 
-    async def query(self, prompt):
-        await self.inner.query(prompt)
+        def record(name, args):
+            self.tools.append("mcp__desk__" + name)
+            try:
+                out = real(name, args)
+            except Exception as e:  # noqa: BLE001 — a Refuse is a tool error; record it, then raise it
+                self.outputs.append(("mcp__desk__" + name, str(e)))
+                raise
+            self.outputs.append(("mcp__desk__" + name, json.dumps(out, default=str)))
+            return out
+        self.desk._desk_call = record
+        self.chat._start_step()
+        self.offset = self.chat._load_offset()
 
-    async def receive_response(self):
-        from claude_agent_sdk import AssistantMessage, ResultMessage, ToolResultBlock, ToolUseBlock, UserMessage
-        async for m in self.inner.receive_response():
-            if isinstance(m, AssistantMessage):
-                for b in m.content:
-                    if isinstance(b, ToolUseBlock):
-                        self.tools.append(b.name)
-                        self.names[b.id] = b.name
-            elif isinstance(m, UserMessage) and isinstance(m.content, list):
-                for b in m.content:
-                    if isinstance(b, ToolResultBlock):
-                        c = b.content
-                        text = c if isinstance(c, str) else "".join(
-                            x.get("text", "") for x in (c or []) if isinstance(x, dict))
-                        self.outputs.append((self.names.get(b.tool_use_id), text))
-            elif isinstance(m, ResultMessage):
-                self.results.append({"is_error": m.is_error, "subtype": m.subtype,
-                                     "usage": getattr(m, "usage", None)})
-            yield m
+    def _post(self, method, params):
+        import urllib.request
+        req = urllib.request.Request(f"{self.fake.url}/botx/{method}", data=json.dumps(params or {}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read() or b"{}")
 
-    async def interrupt(self):
-        await self.inner.interrupt()
+    def turn(self, message_id, text):
+        """One owner message with this Telegram message id, and the turn it starts."""
+        with self.fake.lock:
+            self.fake._mid = message_id - 1
+        self.fake.push(text, date=time.time())
+        for _ in range(4):
+            self.offset, _, _ = self.chat.poll_once(self.offset, 0.0)
+            if any(r["tg_id"] == message_id for r in self.chat.memory.intake_rows("answered")):
+                return
 
-    async def disconnect(self):
-        await self.inner.disconnect()
+    def present(self):
+        """One agenda turn (the owner has been quiet): the chat opens the next item."""
+        self.desk.last_owner_at = self.desk.last_tap_at = self.desk.last_owner_turn_end = None
+        self.chat._bring_up()
+
+    @property
+    def results(self):
+        return [{"is_error": bool(t.get("agent_error") or t.get("error"))} for t in self.chat.sink.turns]
+
+    def sent(self):
+        with self.fake.lock:
+            return [dict(m) for m in self.fake.sent if str(m.get("chat_id")) == str(OWNER)]
+
+    def reactions(self):
+        with self.fake.lock:
+            return [dict(x) for x in self.fake.reactions]
+
+    def close(self):
+        self.chat.close()
+        self.fake.stop()
 
 
 def case_desk_turn(R):
     if not need_env(R, "desk_turn"):
         return
-    import chat_bridge
-    from lib.desk import agent, reactions
-    from lib.desk import tools as tools_mod
+    from lib.desk import agent
     with temp_root() as root:
         seed_desk(root)
         runtime, secrets = build_runtime(root)
         agent.scrub_process_env()
-        tg = FakeTelegram()
-        rec = {}
-
-        async def factory(options):
-            from claude_agent_sdk import ClaudeSDKClient
-            client = ClaudeSDKClient(options=options)
-            await client.connect()
-            rec["c"] = Recorder(client)
-            return rec["c"]
-
-        bridge = chat_bridge.Bridge(runtime=runtime, secrets=secrets, led=root.led(), transport=tg,
-                                    client_factory=factory)
-
-        async def go():
-            await bridge.handle_update(owner_update(1, 7001, QUESTION), offline=False)
-            await bridge.maybe_turn()
-            await bridge.turn_task
-            await bridge.disconnect()
-
+        lc = LiveChat(root, runtime, secrets)
         t0 = time.monotonic()
-        asyncio.run(go())
+        try:
+            lc.turn(7001, QUESTION)
+        finally:
+            lc.close()
         secs = round(time.monotonic() - t0, 1)
-        tools = rec["c"].tools if "c" in rec else []
-        print(f"  desk_turn: {secs}s, tools={tools}, results={rec['c'].results if 'c' in rec else None}")
-        R.ok("desk_turn: the first tool call is react", tools[:1] == ["mcp__desk__react"], tools)
-        reacts = tg.reactions()
-        emoji = (((reacts[0].get("reaction") or [{}])[0]).get("emoji") if reacts else None)
-        R.ok("desk_turn: the reaction emoji is in the 73 allowed", reactions.check(emoji or "") is not None,
-             emoji)
-        R.ok("desk_turn: the reaction is on the owner's message",
-             bool(reacts) and int(reacts[0].get("message_id", 0)) == 7001, reacts[:1])
-        # Owner, 2026-11-09: one thing at a time. One short message per turn, then wait.
-        R.eq("desk_turn: one say call (one thing at a time)", tools.count("mcp__desk__say"), 1)
+        tools = lc.tools
+        print(f"  desk_turn: {secs}s, tools={tools}, results={lc.results}")
+        # The chat puts the reaction (telegrammar's reactor); the desk has no react tool.
+        reacts = lc.reactions()
+        R.eq("desk_turn: one reaction, on the owner's message", [int(x.get("message_id", 0)) for x in reacts], [7001])
         R.ok("desk_turn: one or more search_research calls", "mcp__desk__search_research" in tools, tools)
-        sent = [p for p in tg.sent() if str(p.get("chat_id")) == str(OWNER)]
-        R.eq("desk_turn: one message reaches the owner chat", len(sent), 1)
-        R.ok("desk_turn: the message is short", all(len(str(p.get("text"))) <= tools_mod.SAY_LIMIT + 200 for p in sent),
+        sent = lc.sent()
+        # Owner, 2026-11-09: one thing at a time. One short reply per turn, in short bubbles.
+        R.ok("desk_turn: one short reply (1 to 3 bubbles)", 1 <= len(sent) <= 3, len(sent))
+        R.ok("desk_turn: the reply is short", sum(len(str(p.get("text"))) for p in sent) <= 900,
              [len(str(p.get("text"))) for p in sent])
         R.eq("desk_turn: no report labels or counters", labels(p.get("text") for p in sent), [])
-        R.eq("desk_turn: one message per say (no recap after the last say)", len(sent),
-             tools.count("mcp__desk__say"))
-        R.ok("desk_turn: no error result", all(not r["is_error"] for r in rec["c"].results) if "c" in rec
-             else False, rec["c"].results if "c" in rec else None)
+        R.ok("desk_turn: no error result", bool(lc.results) and all(not r["is_error"] for r in lc.results), lc.results)
         with root.led().connect() as c:
-            row = c.execute("SELECT session_id, last_turn_at FROM chat_sessions WHERE chat_id=?",
-                            (str(OWNER),)).fetchone()
             undelivered = c.execute("SELECT COUNT(*) FROM chat_messages WHERE role='owner' "
                                     "AND delivered_to_session=0").fetchone()[0]
-        R.ok("desk_turn: the session id is stored", bool(row and row[0] and row[1]), row and tuple(row))
         R.eq("desk_turn: the owner message is delivered", undelivered, 0)
         for p in sent:
             print("    say>", str(p.get("text"))[:300].replace("\n", " "))
@@ -242,49 +240,31 @@ def case_ladder(R):
     states must come from the price_ladder tool."""
     if not need_env(R, "ladder"):
         return
-    import chat_bridge
     from lib.desk import agent
     with temp_root() as root:
         seed_desk(root)
         runtime, secrets = build_runtime(root)
         agent.scrub_process_env()
-        tg = FakeTelegram()
-        rec = {}
-
-        async def factory(options):
-            from claude_agent_sdk import ClaudeSDKClient
-            client = ClaudeSDKClient(options=options)
-            await client.connect()
-            rec["c"] = Recorder(client)
-            return rec["c"]
-
-        bridge = chat_bridge.Bridge(runtime=runtime, secrets=secrets, led=root.led(), transport=tg,
-                                    client_factory=factory)
-
-        async def go():
-            await bridge.handle_update(owner_update(1, 7101, LADDER_Q), offline=False)
-            await bridge.maybe_turn()
-            await bridge.turn_task
-            await bridge.disconnect()
-
+        lc = LiveChat(root, runtime, secrets)
         t0 = time.monotonic()
-        asyncio.run(go())
+        try:
+            lc.turn(7101, LADDER_Q)
+        finally:
+            lc.close()
         secs = round(time.monotonic() - t0, 1)
-        c = rec.get("c")
-        tools = c.tools if c else []
+        tools = lc.tools
         print(f"  ladder: {secs}s, tools={tools}")
         R.ok("ladder: the desk calls price_ladder", "mcp__desk__price_ladder" in tools, tools)
-        sent = [str(p.get("text")) for p in tg.sent() if str(p.get("chat_id")) == str(OWNER)]
-        R.eq("ladder: one message (one thing at a time)", len(sent), 1)
-        allowed = ladder_numbers(c.outputs if c else [])
+        sent = [str(p.get("text")) for p in lc.sent()]
+        R.ok("ladder: one short reply (1 to 3 bubbles)", 1 <= len(sent) <= 3, len(sent))
+        allowed = ladder_numbers(lc.outputs)
         said = [float(m) for t in sent for m in MULTIPLE.findall(t)]
         R.ok("ladder: the desk states multiples", len(said) >= 2, said)
         R.eq("ladder: every multiple the desk states comes from the tool (within rounding)",
              [x for x in said if not any(abs(x - a) <= 0.6 for a in allowed)], [])
         R.eq("ladder: no report labels or counters", labels(sent), [])
         R.eq("ladder: no jargon", jargon(sent), [])
-        R.ok("ladder: no error result", all(not x["is_error"] for x in c.results) if c else False,
-             c.results if c else None)
+        R.ok("ladder: no error result", bool(lc.results) and all(not x["is_error"] for x in lc.results), lc.results)
         for t in sent:
             print("    say>", t[:400].replace("\n", " | "))
 
@@ -315,6 +295,7 @@ def case_deep_dive(R):
                             ).fetchone()
         R.ok("deep_dive: desk-seed queued the ANET deep_dive", job is not None)
         if job is None:
+            lc.close()
             return
         job = dict(job)
         t0 = time.monotonic()
@@ -424,40 +405,23 @@ def case_research(R):
     if not need_env(R, "research"):
         return
     R.ok("research: SEC_USER_AGENT is set", bool(os.environ.get("SEC_USER_AGENT")))
-    import chat_bridge
     import run_worker
     from lib.desk import agent, findings as findings_mod, outbox, store
     with temp_root() as root:
         seed_desk(root)
         runtime, secrets = build_runtime(root)
         agent.scrub_process_env()
-        tg = FakeTelegram()
-        rec = {}
-
-        async def factory(options):
-            from claude_agent_sdk import ClaudeSDKClient
-            client = ClaudeSDKClient(options=options)
-            await client.connect()
-            rec["c"] = Recorder(client)
-            return rec["c"]
-
         led = root.led()
-        bridge = chat_bridge.Bridge(runtime=runtime, secrets=secrets, led=led, transport=tg, client_factory=factory)
-
-        async def go():
-            await bridge.handle_update(owner_update(1, 7101, RESEARCH_Q), offline=False)
-            await bridge.maybe_turn()
-            await bridge.turn_task
-            await bridge.disconnect()
-
+        lc = LiveChat(root, runtime, secrets)
         t0 = time.monotonic()
-        asyncio.run(go())
-        tools = rec["c"].tools if "c" in rec else []
+        lc.turn(7101, RESEARCH_Q)
+        tools = lc.tools
         print(f"  research turn: {round(time.monotonic() - t0, 1)}s, tools={tools}")
-        said = [p for p in tg.sent() if str(p.get("chat_id")) == str(OWNER)]
+        said = lc.sent()
         for p in said:
             print("    say>", str(p.get("text"))[:300].replace("\n", " "))
-        R.ok("research: the first tool call is react", tools[:1] == ["mcp__desk__react"], tools)
+        R.eq("research: one reaction on the owner's message", [int(x.get("message_id", 0)) for x in lc.reactions()],
+             [7101])
         R.ok("research: the desk loads NVDA", "mcp__desk__load_company" in tools, tools)
         R.ok("research: the desk starts a deep-dive", "mcp__desk__start_deep_dive" in tools, tools)
         R.ok("research: the desk answers in the chat", len(said) >= 1, len(said))
@@ -469,6 +433,7 @@ def case_research(R):
         R.ok("research: NVDA is loaded as a candidate", bool(comp) and comp["status"] == "candidate", comp)
         R.ok("research: a queued NVDA deep-dive", job is not None)
         if job is None:
+            lc.close()
             return
         job = dict(job)
         focus = (store.loads(job["payload_json"], {}) or {}).get("focus")
@@ -505,17 +470,13 @@ def case_research(R):
         R.eq("research: the report uses no finance jargon", jargon([it.get("body")]), [])
 
         # The desk brings the item up in its own words; the card follows (plan §4.8).
-        before = len(tg.sent())
-        bridge.last_owner_at = bridge.last_tap_at = bridge.last_owner_turn_end = None
-
-        async def present():
-            await bridge.maybe_turn()
-            if bridge.turn_task is not None:
-                await bridge.turn_task
-            await bridge.disconnect()
+        before = len(lc.sent())
         t2 = time.monotonic()
-        asyncio.run(present())
-        up = [p for p in tg.sent()[before:] if str(p.get("chat_id")) == str(OWNER)]
+        try:
+            lc.present()
+        finally:
+            lc.close()
+        up = lc.sent()[before:]
         words = [str(p.get("text")) for p in up if not p.get("reply_markup")]
         print(f"  agenda turn: {round(time.monotonic() - t2, 1)}s")
         for p in up:
@@ -523,8 +484,8 @@ def case_research(R):
         with led.connect() as c:
             status = c.execute("SELECT status FROM agenda WHERE id=?", (it.get("id"),)).fetchone()
         R.eq("research: the item is open", status and status[0], "open")
-        R.ok("research: one message from the desk, then the card",
-             len(words) == 1 and up and up[-1].get("reply_markup"), [str(p.get("text"))[:60] for p in up])
+        R.ok("research: the desk's words (1 to 3 bubbles), then the card",
+             1 <= len(words) <= 3 and up and up[-1].get("reply_markup"), [str(p.get("text"))[:60] for p in up])
         R.eq("research: the desk's words use no report labels", labels(words), [])
         R.eq("research: the desk's words use no finance jargon", jargon(words), [])
         R.ok("research: the desk does not paste the report", not any(len(w) > 700 for w in words),
@@ -537,33 +498,17 @@ RULE_Q = "From now on, never bring me news about SGOV. It is only my cash, so I 
 def case_rule(R):
     if not need_env(R, "rule"):
         return
-    import chat_bridge
     from lib.desk import agent, learning
     with temp_root() as root:
         seed_desk(root, load=False)
         runtime, secrets = build_runtime(root)
         agent.scrub_process_env()
-        tg = FakeTelegram()
-        rec = {}
-
-        async def factory(options):
-            from claude_agent_sdk import ClaudeSDKClient
-            client = ClaudeSDKClient(options=options)
-            await client.connect()
-            rec["c"] = Recorder(client)
-            return rec["c"]
-
-        bridge = chat_bridge.Bridge(runtime=runtime, secrets=secrets, led=root.led(), transport=tg,
-                                    client_factory=factory)
-
-        async def go():
-            await bridge.handle_update(owner_update(1, 7002, RULE_Q), offline=False)
-            await bridge.maybe_turn()
-            await bridge.turn_task
-            await bridge.disconnect()
-
-        asyncio.run(go())
-        tools = rec["c"].tools if "c" in rec else []
+        lc = LiveChat(root, runtime, secrets)
+        try:
+            lc.turn(7002, RULE_Q)
+        finally:
+            lc.close()
+        tools = lc.tools
         print(f"  rule: tools={tools}")
         with root.led().connect() as c:
             rules = learning.active_rules(c)
@@ -571,8 +516,8 @@ def case_rule(R):
         R.ok("rule: the desk calls add_rule", "mcp__desk__add_rule" in tools, tools)
         R.ok("rule: one active rule about SGOV, citing the owner's message",
              len(rules) == 1 and "SGOV" in rules[0]["text"].upper() and rules[0]["owner_message_id"] == 7002, rules)
-        sent = [p for p in tg.sent() if str(p.get("chat_id")) == str(OWNER)]
-        R.ok("rule: one short message confirms it (plus Python's rule notice)", 1 <= len(sent) <= 2, len(sent))
+        sent = lc.sent()
+        R.ok("rule: a short reply confirms it (plus Python's rule notice)", 1 <= len(sent) <= 4, len(sent))
         R.eq("rule: no report labels", labels(p.get("text") for p in sent), [])
         for p in sent:
             print("    say>", str(p.get("text"))[:300].replace("\n", " "))
@@ -862,49 +807,28 @@ def _collab_setup(root):
 def case_collab(R):
     if not need_env(R, "collab"):
         return
-    import chat_bridge
     from lib.desk import agent, proposals
     with temp_root() as root:
         seed_desk(root)
         p_anet = _collab_setup(root)
         runtime, secrets = build_runtime(root)
         agent.scrub_process_env()
-        tg = FakeTelegram()
-        rec = {}
-
-        async def factory(options):
-            from claude_agent_sdk import ClaudeSDKClient
-            client = ClaudeSDKClient(options=options)
-            await client.connect()
-            rec["c"] = Recorder(client)
-            return rec["c"]
-
-        bridge = chat_bridge.Bridge(runtime=runtime, secrets=secrets, led=root.led(), transport=tg,
-                                    client_factory=factory)
-
-        async def turn(update_id, mid, text):
-            await bridge.handle_update(owner_update(update_id, mid, text), offline=False)
-            await bridge.maybe_turn()
-            await bridge.turn_task
-
-        async def go():
-            await turn(1, 7011, COLLAB_BUY)
-            rec["n1"] = len(tg.sent())
-            rec["k1"] = len(rec["c"].tools) if "c" in rec else 0
-            await turn(2, 7012, COLLAB_PLAN)
-            await bridge.disconnect()
-
-        asyncio.run(go())
-        c = rec.get("c")
-        tools = c.tools if c else []
-        t1, t2 = tools[:rec.get("k1", 0)], tools[rec.get("k1", 0):]
+        lc = LiveChat(root, runtime, secrets)
+        try:
+            lc.turn(7011, COLLAB_BUY)
+            n1, k1 = len(lc.sent()), len(lc.tools)
+            lc.turn(7012, COLLAB_PLAN)
+        finally:
+            lc.close()
+        tools = lc.tools
+        t1, t2 = tools[:k1], tools[k1:]
         print(f"  collab: ANET ${p_anet:.2f}; turn 1 tools={t1}")
         print(f"  collab: turn 2 tools={t2}")
-        for name, text in (c.outputs if c else []):
+        for name, text in lc.outputs:
             if name and name.split("__")[-1] in ("plan_trade", "propose_trade", "propose_change"):
                 print(f"    {name.split('__')[-1]} ->", str(text)[:500])
-        sent = [p for p in tg.sent() if str(p.get("chat_id")) == str(OWNER)]
-        first, second = sent[:rec.get("n1", 0)], sent[rec.get("n1", 0):]
+        sent = lc.sent()
+        first, second = sent[:n1], sent[n1:]
         for p in sent:
             print("    out>", str(p.get("text"))[:400].replace("\n", " "))
         with root.led().connect() as conn:
