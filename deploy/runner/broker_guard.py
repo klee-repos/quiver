@@ -524,7 +524,13 @@ def main(argv=None) -> int:
         tool_input = payload.get("tool_input") or {}
         allow, reason = evaluate(tool_name, tool_input)
     except Exception as e:  # noqa: BLE001 — any guard failure denies
-        return _deny(f"guard error, failing closed: {type(e).__name__}: {e}")
+        code = _deny(f"guard error, failing closed: {type(e).__name__}: {e}")
+        try:
+            from lib import errlog
+            errlog.report("guard", e)
+        except Exception:  # noqa: BLE001 — the deny stands
+            pass
+        return code
     if not allow:
         return _deny(reason)
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",

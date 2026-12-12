@@ -234,3 +234,30 @@ resource "google_monitoring_alert_policy" "f" {
   notification_channels = [google_monitoring_notification_channel.email.id]
   depends_on            = [google_logging_metric.f]
 }
+
+# The one alert that the box cannot send itself. Google emails when no quiver-chat process sends a
+# metric for 10 minutes: the VM is down or hung, or the chat service is dead. The Ops Agent sends
+# the process metric. The condition counts all chat processes as one series, so a restart does not
+# fire it.
+resource "google_monitoring_alert_policy" "chat_down" {
+  display_name = "${var.name}-chat-down"
+  combiner     = "OR"
+  conditions {
+    display_name = "no quiver-chat process for 10 minutes"
+    condition_absent {
+      filter   = "resource.type=\"gce_instance\" AND resource.labels.instance_id=\"${google_compute_instance.quiver.instance_id}\" AND metric.type=\"agent.googleapis.com/processes/rss_usage\" AND metric.labels.command_line=ends_with(\"chat_bridge.py\")"
+      duration = "600s"
+      aggregations {
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_MEAN"
+        cross_series_reducer = "REDUCE_COUNT"
+      }
+    }
+  }
+  documentation {
+    subject   = "quiver is down: the box or the chat does not run"
+    content   = "No quiver-chat process sent a metric for 10 minutes. Check the VM, then `systemctl status quiver-chat.service`."
+    mime_type = "text/markdown"
+  }
+  notification_channels = [google_monitoring_notification_channel.email.id]
+}

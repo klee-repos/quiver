@@ -50,6 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from telegrammar import Chat, Config, Lines, NextTurn, Toolbox, command, trace  # noqa: E402
 from telegrammar.tools import Refuse, ToolDef  # noqa: E402
 
+from lib import errlog  # noqa: E402
 from lib.desk.outbox import render_model_text  # noqa: E402
 
 LONG_POLL_SEC = 5           # the getUpdates wait (Config.poll_s); the agenda is checked after each poll
@@ -581,10 +582,12 @@ class DeskTools(Toolbox):
         try:
             self.release_held()
         except Exception as e:  # noqa: BLE001 — the loop never stops
+            errlog.report("chat", e)
             self.log({"event": "release_error", "error": f"{type(e).__name__}: {e}"})
         try:
             self.check_watches()
         except Exception as e:  # noqa: BLE001
+            errlog.report("chat", e)
             self.log({"event": "watch_error", "error": f"{type(e).__name__}: {e}"})
         return []
 
@@ -844,6 +847,8 @@ class _Sink:
         rec = dict(fields)
         if isinstance(rec.get("prompt"), str):
             rec["prompt"] = rec["prompt"][:4000]
+        if rec.get("traceback"):          # the telegrammar library caught a defect
+            errlog.report_stack("chat", f"{kind}: {rec.get('error', '')}", str(rec["traceback"]))
         self.tools.log({"event": kind, "severity": severity, **rec})
 
     @contextlib.contextmanager
@@ -998,4 +1003,5 @@ def main(argv) -> int:
 
 
 if __name__ == "__main__":
+    errlog.install("chat")
     raise SystemExit(main(sys.argv[1:]))

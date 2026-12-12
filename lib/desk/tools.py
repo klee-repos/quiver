@@ -26,7 +26,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-from lib import market, memory, notify
+from lib import errlog, market, memory, notify
 from lib.desk import (agenda, brokerq, documents, edgar, etf, events, findings, learning, news, outbox, proposals,
                       quotes, reactions, settings as desk_settings, store, transcripts, valuation, xbrl)
 
@@ -1618,6 +1618,7 @@ def call(ctx: ToolContext, name: str, args: dict) -> dict:
     except ToolError as e:
         return _err(str(e))
     except Exception as e:  # noqa: BLE001 — a tool bug answers the model, it never kills the turn
+        errlog.report("desk-tools", e)
         return _err(f"{name} failed: {type(e).__name__}: {e}")
 
 

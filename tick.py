@@ -38,6 +38,7 @@ from lib import storage  # noqa: E402
 from lib import memory  # noqa: E402
 from lib import universe  # noqa: E402
 from lib import attribution  # noqa: E402 — read-only diagnostic
+from lib import errlog  # noqa: E402
 from lib import fsutil  # noqa: E402
 from lib.desk import store  # noqa: E402
 from lib.factor_report import (FACTORS_SIDECAR, _capture_window_map, _capture_window_span,  # noqa: E402,F401
@@ -1026,6 +1027,7 @@ def main(argv) -> int:
     try:
         out = handlers[args.cmd](args)
     except Exception as e:  # noqa: BLE001
+        errlog.report("tick", e)
         print(json.dumps({"error": str(e), "cmd": args.cmd}))
         return 1
     print(json.dumps(out, default=str))
@@ -1036,4 +1038,5 @@ def main(argv) -> int:
 
 
 if __name__ == "__main__":
+    errlog.install("tick")
     raise SystemExit(main(sys.argv[1:]))

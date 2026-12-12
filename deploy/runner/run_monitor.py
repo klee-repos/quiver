@@ -33,6 +33,7 @@ if str(_REPO) not in sys.path:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import runner_common as rc  # noqa: E402
+from lib import errlog  # noqa: E402
 from lib import goal as goal_mod  # noqa: E402
 from lib import market, notify, portfolio, runlock  # noqa: E402
 from lib.config import load_config  # noqa: E402
@@ -96,6 +97,7 @@ class Monitor:
             return fn()
         except Exception as e:  # noqa: BLE001 — one step never stops the others
             self.failed.append(name)
+            errlog.report("monitor", e)
             rc._emit({"stage": name, "event": "stage_error", "error": f"{type(e).__name__}: {e}"})
             self.page(name, f"{type(e).__name__}: {e}",
                       severity="critical" if name in ("edgar", "snapshot", "path_unit") else severity)
@@ -453,4 +455,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    errlog.install("monitor")
     raise SystemExit(main())
