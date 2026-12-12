@@ -34,7 +34,7 @@ if str(_REPO) not in sys.path:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import runner_common as rc  # noqa: E402
-from lib import market, runlock  # noqa: E402
+from lib import errlog, market, runlock  # noqa: E402
 from lib.desk import agenda, agent, documents, events, learning, news, outbox, store, tools  # noqa: E402
 from lib.ledger import Ledger  # noqa: E402
 from lib.prompts import load_prompt  # noqa: E402
@@ -363,6 +363,7 @@ class Worker:
         try:
             return self.file_item(job, error=error)
         except Exception as e:  # noqa: BLE001 — a filing bug must not undo the job's result
+            errlog.report("worker", e)
             rc._emit({"stage": "worker", "job": job["id"], "event": "agenda_error", "error": f"{type(e).__name__}: {e}"})
             return None
 
@@ -386,6 +387,7 @@ class Worker:
             if attempts < MAX_ATTEMPTS:
                 self.finish(job, "queued", err)
             else:
+                errlog.report("worker", e)
                 self.finish(job, "failed", err)
                 if job["kind"] == "analyze_event":
                     payload = store.loads(job["payload_json"], {}) or {}
@@ -433,4 +435,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    errlog.install("worker")
     raise SystemExit(main())

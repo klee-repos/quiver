@@ -26,3 +26,11 @@ telegrammar==0.2.1
 - **A fresh box:** `setup.sh` installs the lock file, so it fetches telegrammar like every
   other package. Nothing is copied by hand.
 - **A rollback:** `git revert` the pin change and deploy again. PyPI keeps every release.
+
+## Errors and alerts
+
+- `lib/errlog.py` sends the stack of an unexpected error to Cloud Error Reporting (log
+  `quiver_error`). The runners, `tick.py`, the desk tools and the guard call it. Off the box it
+  sends nothing.
+- The policy `quiver-chat-down` in `terraform/main.tf` sends an email when no `quiver-chat`
+  process reports for 10 minutes. The VM is then down or hung, or the service is dead.

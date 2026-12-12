@@ -41,7 +41,7 @@ SUITES=(
   "run-monitor|tests/test_run_monitor.py"      "run-worker|tests/test_run_worker.py"
   "e2e-desk|tests/test_e2e_desk.py"
   "desk-mutants|tests/test_desk_mutants.py"   "desk-gateb|tests/test_desk_gateb.py"
-  "deploy-units|tests/test_deploy_units.py"
+  "deploy-units|tests/test_deploy_units.py"  "errlog|tests/test_errlog.py"
 )
 [ "$LIVE" = "1" ] && SUITES+=("e2e-desk-live|tests/test_e2e_desk_live.py")
 

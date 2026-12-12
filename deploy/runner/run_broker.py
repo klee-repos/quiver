@@ -35,7 +35,7 @@ if str(_REPO) not in sys.path:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import runner_common as rc  # noqa: E402
-from lib import market, notify, runlock  # noqa: E402
+from lib import errlog, market, notify, runlock  # noqa: E402
 from lib.config import load_config  # noqa: E402
 from lib.desk import execution, outbox, proposals, store  # noqa: E402
 from lib.ledger import Ledger  # noqa: E402
@@ -524,6 +524,7 @@ class Broker:
                 else:
                     self.run_snapshot(job)
             except Exception as e:  # noqa: BLE001 — one bad job must not stop the drain
+                errlog.report("broker", e)
                 self.mark(job["id"], "failed", f"{type(e).__name__}: {e}")
                 rc._emit({"stage": "broker", "event": "stage_error", "error": f"{type(e).__name__}: {e}"})
                 self.page("error", "broker", f"job {job['id']}: {type(e).__name__}: {e}")
@@ -567,4 +568,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    errlog.install("broker")
     raise SystemExit(main())
