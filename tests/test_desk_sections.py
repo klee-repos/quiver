@@ -283,8 +283,11 @@ def case_sweep_blocked():
             ("exhibit index", edgar.index_url(ANET, ACC_8K), ACC_8K, items)):
 
         class Blocked(Routes):
+            seen = False
+
             def __call__(self, u, headers, timeout):
-                if u == url:
+                if u == url and not self.seen:   # once: the next request would pass
+                    self.seen = True
                     return (403, {}, b"blocked")
                 return super().__call__(u, headers, timeout)
 
