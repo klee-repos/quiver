@@ -36,7 +36,6 @@ REASON_MAX = 160
 EVENTS_PER_DAY = 3          # monitor news events per ticker per day (§7.8 step 3)
 DESK_EVENTS_PER_DAY = 1     # desk news events per ticker per day (§5.4 log_news_event)
 DESK_MAX_AGE_DAYS = 7
-NEWS_STATUSES = ("holding", "watch")
 _ET = ZoneInfo("America/New_York")
 _FENCE = re.compile(r"```(?:json|JSON)?\s*(.*?)```", re.S)
 

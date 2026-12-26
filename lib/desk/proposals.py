@@ -36,7 +36,6 @@ ANTI_FLIP_DAYS = 30
 DESK_NEWS_MAX_AGE = timedelta(days=7)
 IN_FLIGHT = ("approved", "checked", "placing", "placed", "partially_filled")
 OPEN_AT_BROKER = ("placing", "placed", "partially_filled")
-END_FILL_STATES = ("filled", "cancelled", "broker_rejected", "outcome_unknown")
 EVENT_TRADE_TYPES = ("filing", "earnings", "price_level", "news", "lookthrough")
 CHANGE_KINDS = ("add_company", "drop_company", "set_weights", "set_risk", "set_premise",
                 "set_thesis", "resume_trading", "cancel_order")

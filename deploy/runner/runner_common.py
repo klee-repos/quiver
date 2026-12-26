@@ -131,23 +131,6 @@ _AUTH_FAIL_MARKERS = (
 )
 
 
-def _orchestrator_auth_ok(claude_bin, timeout=120, env=None):
-    """Probe a Claude login with one cheap prompt. ``(ok, detail)``. Only a DEFINITE auth
-    failure returns False; a timeout or crash returns True (inconclusive)."""
-    try:
-        proc = subprocess.run([claude_bin, "-p", "reply with exactly: AUTH_OK"],
-                              capture_output=True, text=True, timeout=timeout, env=env)
-    except Exception as e:  # noqa: BLE001
-        return True, f"probe inconclusive: {type(e).__name__}: {e}"
-    out = ((proc.stdout or "") + (proc.stderr or "")).strip()
-    if "AUTH_OK" in out:
-        return True, "ok"
-    low = out.lower()
-    if any(m in low for m in _AUTH_FAIL_MARKERS):
-        return False, " ".join(out.split())[:300]
-    return True, "probe inconclusive: " + " ".join(out.split())[:200]
-
-
 def _orchestrator_reason(stdout):
     """The closing message of a ``claude -p --output-format stream-json`` run: the final
     ``result`` text, else the last assistant text. A one-liner (<= 300 chars) or None."""

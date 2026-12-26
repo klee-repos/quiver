@@ -91,11 +91,6 @@ class Secrets:
     def owner_ids(self) -> list:
         return [s for s in self.telegram_allowed_chat_ids.replace(",", " ").split() if s]
 
-    def telegram_env(self) -> dict:
-        return {"TELEGRAM_BOT_TOKEN": self.telegram_bot_token,
-                "TELEGRAM_ALLOWED_CHAT_IDS": self.telegram_allowed_chat_ids,
-                "TELEGRAM_ALERT_CHAT_IDS": self.telegram_alert_chat_ids}
-
     def __repr__(self) -> str:  # never print a secret by accident
         return "Secrets(<redacted>)"
 
