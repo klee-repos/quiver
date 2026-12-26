@@ -95,9 +95,6 @@ r.ok("a zero price is NOT a fill (None, never 0.0)", z["avg_price"] is None, z)
 r.ok("a zero quantity is NOT a fill", z["quantity"] is None, z)
 p = execution.parse_fill(PARTIAL)
 r.ok("a partial reports cumulative_quantity, not the ordered quantity", p["quantity"] == 1.0, p)
-if hasattr(tick, "_parse_broker_fill"):
-    r.ok("tick._parse_broker_fill and execution.parse_fill give the same answer",
-         all(tick._parse_broker_fill(o) == execution.parse_fill(o) for o in (FILLED, PARTIAL, ZEROED)))
 
 # --- retire on STATE, never on price ----------------------------------------------------
 with temp_root() as root:
@@ -218,22 +215,19 @@ with temp_root() as root:
     led = root.led()
     _order(led, "r_a", "PLTR", "A", submitted_at="2026-06-16T10:04:00-04:00")
     _order(led, "r_b", "ANET", "B", submitted_at="2026-08-10T10:00:00-04:00")
-    for fn_name, fn in (("tick._fills_window", tick._fills_window), ("execution.fills_window", execution.fills_window)):
-        w = fn(led)
-        r.ok(f"{fn_name}: the window covers the OLDEST pending order", w <= "2026-06-16", w)
-        r.ok(f"{fn_name}: the window carries a day of margin", w == "2026-06-15", w)
+    w = execution.fills_window(led)
+    r.ok("execution.fills_window: the window covers the OLDEST pending order", w <= "2026-06-16", w)
+    r.ok("execution.fills_window: the window carries a day of margin", w == "2026-06-15", w)
     # A late-evening ET stamp is the next UTC day. The broker reads the window as UTC, so it
     # must still reach one day before the order's UTC date.
     _order(led, "r_late", "CEG", "L", submitted_at="2026-06-01T22:30:00-04:00")
-    for fn_name, fn in (("tick._fills_window", tick._fills_window), ("execution.fills_window", execution.fills_window)):
-        w = fn(led)
-        r.ok(f"{fn_name}: a late-ET order (2026-06-02 UTC) is covered with a day of margin",
-             w <= "2026-06-01", w)
+    w = execution.fills_window(led)
+    r.ok("execution.fills_window: a late-ET order (2026-06-02 UTC) is covered with a day of margin",
+         w <= "2026-06-01", w)
 
 with temp_root() as root:
     today = market.trading_day_et()
     r.ok("no pending orders -> today, not a crash", execution.fills_window(root.led()) == today)
-    r.ok("no pending orders -> tick._fills_window gives today too", tick._fills_window(root.led()) == today)
 
 # --- snapshot-prepare EMITS the window the broker model passes to get_equity_orders ------
 # The broker runbooks pass `fills_created_at_gte` from the prompt. If snapshot-prepare does
