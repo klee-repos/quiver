@@ -337,19 +337,29 @@ def sweep(led, *, settings: dict, seams: Seams, statuses=("holding", "watch", "c
             if base in ("8-K", "6-K") and (base == "6-K" or _items(f.get("items")) & EX99_8K_ITEMS):
                 try:
                     exhibits = edgar.filing_exhibits(client, cik, f["accession"])
+                except edgar.EdgarBlocked:
+                    raise
                 except edgar.EdgarError as e:
                     out["errors"].append(f"{ticker} {f['accession']}: {e}")
                     exhibits = []
             tier = filing_tier(f["form"], f.get("items"), exhibits)
             with led.connect() as conn:
-                edgar.insert_filing(conn, filing=f, cik=cik, ticker=ticker, tier=tier, now=now)
+                added = edgar.insert_filing(conn, filing=f, cik=cik, ticker=ticker, tier=tier, now=now)
             out["filings"] += 1
             if tier == "ignore":
                 continue
-            res = _ingest(led, client, ticker=ticker, cik=cik, filing=f)
-            if f.get("is_xbrl") and tier == "redecide" and base in XBRL_FORMS:
-                _xbrl_after(led, client, cik=cik, accession=f["accession"], ticker=ticker,
-                            settings=settings, seams=seams, kind=kind)
+            try:
+                res = _ingest(led, client, ticker=ticker, cik=cik, filing=f)
+                if f.get("is_xbrl") and tier == "redecide" and base in XBRL_FORMS:
+                    _xbrl_after(led, client, cik=cik, accession=f["accession"], ticker=ticker,
+                                settings=settings, seams=seams, kind=kind)
+            except edgar.EdgarBlocked:
+                # No event yet. A kept row would make every later sweep skip this filing. A row
+                # that was there before (another ticker with the same CIK) stays.
+                if added:
+                    with led.connect() as conn:
+                        conn.execute("DELETE FROM filings WHERE accession=?", (f["accession"],))
+                raise
             if tier != "redecide":
                 continue
             etype = event_type(f["form"], f.get("items"))
