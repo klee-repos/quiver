@@ -123,6 +123,19 @@ def today() -> str:
     return market.trading_day_et()
 
 
+LOSS_HALT_PREFIX = "daily loss "        # how the halt_reason of a daily-loss halt starts
+
+
+def loss_halt_key(day: str) -> str:
+    """The equity at which the daily-loss check last halted ``day``."""
+    return f"loss_halt_equity:{day}"
+
+
+def resumed_equity_key(day: str) -> str:
+    """The equity of the last daily-loss halt of ``day`` that the owner lifted."""
+    return f"halt_resumed_equity:{day}"
+
+
 def active_goal(conn) -> Optional[dict]:
     row = conn.execute("SELECT * FROM strategy_goal WHERE status='active' "
                        "ORDER BY id DESC LIMIT 1").fetchone()
@@ -1700,6 +1713,11 @@ def apply_change(led, conn, cfg: Config, proposal: dict, *, now_dt=None) -> dict
         n = led.clear_halt(today(), f"resumed by owner, proposal {pid}", conn=conn)
         if n != 1:
             raise ProposalError("trading is not halted today")
+        # A lifted daily-loss halt: the loss its card reported does not halt the day again
+        # (``execution._daily_loss``). Any other halt, an audit halt say, waives no loss.
+        equity = store.get_state(conn, loss_halt_key(today()))
+        if norm["halt_reason"].startswith(LOSS_HALT_PREFIX) and equity is not None:
+            store.set_state(conn, resumed_equity_key(today()), equity)
         log("status", "halted", "resumed", kind)
     return {"change": norm, "superseded": []}
 
