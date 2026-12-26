@@ -17,6 +17,7 @@ then ``company_tickers`` (kind ``company``), then ``company_tickers_mf`` (kind `
 from __future__ import annotations
 
 import gzip
+import http.client
 import json
 import logging
 import threading
@@ -110,6 +111,8 @@ def default_opener(url: str, headers: dict, timeout: float):
         except Exception:  # noqa: BLE001
             pass
         return int(e.code), dict((e.headers or {}).items()), body
+    except http.client.HTTPException as e:  # a cut-off or garbled answer is not an OSError
+        raise OSError(f"{type(e).__name__}: {e}") from e
 
 
 def _header(headers: dict, name: str) -> Optional[str]:
