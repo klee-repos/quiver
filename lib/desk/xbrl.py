@@ -27,7 +27,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Optional
 
-from lib.desk import store
+from lib.desk import edgar, store
 
 COMPANYFACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik10}.json"
 TAXONOMIES = ("us-gaap", "ifrs-full", "dei")
@@ -141,12 +141,16 @@ def ingest_after_filing(conn, client, *, cik, accession: str, now: str) -> str:
 
     Returns ``ok`` (facts of ``accession`` found and stored), ``waiting`` (not there yet; one
     miss counted under ``bridge_state`` key ``xbrl_wait:<accession>``) or ``gave_up`` (the
-    10th miss; ``filings.ingest_error`` is set). A fetch error propagates to the caller."""
+    10th miss; ``filings.ingest_error`` is set). A 404 is a miss. Any other fetch error
+    propagates to the caller."""
     key = f"xbrl_wait:{accession}"
     misses = int(store.get_state(conn, key, "0") or 0)
     if misses >= MAX_MISSES:
         return "gave_up"
-    cf = client.get_json(companyfacts_url(cik))
+    try:
+        cf = client.get_json(companyfacts_url(cik))
+    except edgar.EdgarNotFound:
+        cf = None                       # no companyfacts file yet: a miss
     if isinstance(cf, dict) and has_accession(cf, accession):
         upsert_companyfacts(conn, cf)
         conn.execute("DELETE FROM bridge_state WHERE key=?", (key,))
