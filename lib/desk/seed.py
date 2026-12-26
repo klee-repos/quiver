@@ -51,7 +51,7 @@ def _strategy_md_sections(path: Path) -> str:
     return m.group(0).strip() if m else ""
 
 
-def _import_history(conn, root: Path, owner_chat: str) -> int:
+def _import_history(conn, root: Path) -> int:
     """Import the old bridge's thread files (``state/chat/history/<chat-id>.jsonl``) as
     ``chat_messages`` rows (``source='chat'``, already delivered)."""
     if store.get_state(conn, "history_imported"):
@@ -134,8 +134,7 @@ def desk_seed(led, cfg, *, root: Path, run_strategy_set, seams=None, send=None,
         # 5. Settings start values.
         out["settings"] = desk_settings.seed(conn, cfg, now)
         # 6. The old chat threads.
-        owner = (os.environ.get("TELEGRAM_ALLOWED_CHAT_IDS", "").replace(",", " ").split() or [""])[0]
-        out["history_imported"] = _import_history(conn, Path(root), owner)
+        out["history_imported"] = _import_history(conn, Path(root))
     # 7. load_company for each holding (filings as baseline, so the first sweep makes no flood).
     sett = None
     with led.connect() as conn:
