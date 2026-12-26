@@ -378,7 +378,14 @@ def sweep(led, *, settings: dict, seams: Seams, statuses=("holding", "watch", "c
 
 def _xbrl_after(led, client, *, cik, accession, ticker, settings, seams, kind) -> str:
     with led.connect() as conn:
-        state = xbrl.ingest_after_filing(conn, client, cik=cik, accession=accession, now=store.now_iso())
+        try:
+            state = xbrl.ingest_after_filing(conn, client, cik=cik, accession=accession, now=store.now_iso())
+        except edgar.EdgarBlocked:
+            raise
+        except edgar.EdgarError as e:
+            # The filing row is stored already: an error here would lose its event for good.
+            log.warning("companyfacts %s %s: %s", ticker, accession, e)
+            state = "waiting"
         pending = set(json.loads(store.get_state(conn, XBRL_PENDING_KEY, "[]")))
         if state == "waiting":
             pending.add(f"{ticker}|{cik}|{accession}")
