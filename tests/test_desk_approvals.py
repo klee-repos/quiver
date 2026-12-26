@@ -978,7 +978,18 @@ def case_words():
                                ("cancel that order, it doesn\u2019t look right", "reject", False),
                                ("I can't afford that, cancel it", "reject", False),
                                ("kill it, this isn't what I want", "reject", False),
-                               ("reject it, I won\u2019t pay that", "reject", False)):
+                               ("reject it, I won\u2019t pay that", "reject", False),
+                               # Other marks and spellings a phone gives for "not".
+                               ("don\u00b4t approve", None, False), ("don`t execute", None, False),
+                               ("don\u2018t confirm", None, False), ("don\u02bct approve", None, False),
+                               ("don\u2032t approve", None, False), ("cant approve", None, False),
+                               ("wouldnt approve", None, False), ("couldnt approve", None, False),
+                               ("aint gonna approve", None, False), ("wasnt approved", None, False),
+                               ("cant cancel", None, False),
+                               # A plea to cancel, and a new line, are not a negated cancel.
+                               ("sorry I can't please cancel", "reject", False),
+                               ("I can\u2019t\ncancel it", "reject", False),
+                               ("cancel it, I don\u2019t want it", "reject", False)):
         got = approvals.words_intent(text)
         r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
 

@@ -365,14 +365,15 @@ _FILLER = {"it", "that", "this", "one", "the", "card", "trade", "order", "orders
            "dude", "bro", "sir", "so", "then", "right", "away", "asap", "everything", "whole", "thing", "lol",
            "cool", "nice", "alright", "aight", "got", "with", "to", "go-ahead"}
 _TOKEN = re.compile(r"#?\d+|[a-z']+|[^\w\s#]", re.UNICODE)
-# The apostrophe a phone keyboard types, inside a word ("don\u2019t").
-_APOSTROPHE = re.compile("(?<=[a-z])[\u2018\u2019\u02bc](?=[a-z])")
+# Any mark a keyboard gives for an apostrophe, inside a word ("don\u2019t", "don`t").
+_APOSTROPHE = re.compile("(?<=[a-z])[\u2018\u2019\u201b\u02bc\u2032\u00b4\u0060\uff07](?=[a-z])")
 # A yes sends money, so any of these, or a word that ends in "n't", stops it.
-_NEGATIONS = {"cant", "cannot", "wont", "didnt", "doesnt", "isnt", "havent", "shouldnt"}
+_NEGATIONS = {"cant", "cannot", "wont", "didnt", "doesnt", "isnt", "havent", "shouldnt", "wouldnt", "couldnt",
+              "arent", "aint", "wasnt", "werent", "hasnt", "hadnt", "mustnt", "neednt", "donot", "dnt"}
 # A no sends nothing, and may give its reason ("cancel it, I can't afford that"): only a
 # negation of the cancel itself stops it.
-_NEGATED_NO = re.compile(r"(?:n't|\b(?:cant|cannot|wont))(?:\s+(?:want\s+to|wanna|just|ever|please))*"
-                         r"\s+(?:cancel|reject|kill)")
+_NEGATED_NO = re.compile(r"(?:n't|\b(?:cant|cannot|wont))(?:[ \t]+(?:want[ \t]+to|wanna|just|ever))*"
+                         r"[ \t]+(?:cancel|reject|kill)")
 
 
 def words_intent(text: str) -> dict:
