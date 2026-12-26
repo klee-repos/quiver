@@ -27,7 +27,7 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from lib.config import load_config  # noqa: E402
@@ -81,30 +81,6 @@ def _to_float(v):
         return float(v)
     except (TypeError, ValueError):
         return None
-
-
-def _fills_window(led) -> str:
-    """The `created_at_gte` that covers EVERY order still missing its real fill.
-
-    Derived from the OLDEST pending order, never guessed. A window narrower than
-    the pending set makes the broker answer silent for orders it was never asked
-    about, and a live run then retired 139 real orders as `not_found`.
-
-    `submitted_at` carries an ET offset and the broker reads a naive value as UTC,
-    so convert rather than pass the raw string. Returns a date (YYYY-MM-DD); one
-    extra day of margin costs nothing and a short window loses fills.
-    """
-    pending = led.fills_pending()
-    if not pending:
-        return market.trading_day_et()
-    oldest = min(str(r.get("submitted_at") or "") for r in pending if r.get("submitted_at"))
-    try:
-        dt = datetime.fromisoformat(oldest)
-        if dt.tzinfo is not None:
-            dt = dt.astimezone(timezone.utc)
-        return (dt - timedelta(days=1)).strftime("%Y-%m-%d")
-    except (TypeError, ValueError):
-        return market.trading_day_et()
 
 
 def _load_input(args) -> dict:
@@ -733,25 +709,6 @@ def cmd_reflect(args) -> dict:
         out["benchmark_note"] = ("benchmark_return is computed by Python, not accepted here; "
                                  "run: tick.py benchmark-fetch && tick.py benchmark-backfill")
     return out
-
-
-def _parse_broker_fill(o: dict) -> dict:
-    """Pull the REAL fill out of one broker order object. Pure.
-
-    A zero price is not a fill, so it becomes None rather than 0.0 — the same
-    convention lib/memory.py uses. Fees keep 0.0, which is a real value.
-    """
-    avg = _to_float(o.get("average_price"))
-    qty = _to_float(o.get("cumulative_quantity"))
-    if qty is None:
-        qty = _to_float(o.get("quantity"))
-    fees = _to_float(o.get("fees"))
-    return {
-        "avg_price": avg if (avg and avg > 0) else None,
-        "quantity": qty if (qty and qty > 0) else None,
-        "fees": fees if fees is not None else 0.0,
-        "fill_state": str(o.get("state") or ""),
-    }
 
 
 def _execution():
