@@ -365,13 +365,21 @@ _FILLER = {"it", "that", "this", "one", "the", "card", "trade", "order", "orders
            "dude", "bro", "sir", "so", "then", "right", "away", "asap", "everything", "whole", "thing", "lol",
            "cool", "nice", "alright", "aight", "got", "with", "to", "go-ahead"}
 _TOKEN = re.compile(r"#?\d+|[a-z']+|[^\w\s#]", re.UNICODE)
+# The apostrophe a phone keyboard types, inside a word ("don\u2019t").
+_APOSTROPHE = re.compile("(?<=[a-z])[\u2018\u2019\u02bc](?=[a-z])")
+# A yes sends money, so any of these, or a word that ends in "n't", stops it.
+_NEGATIONS = {"cant", "cannot", "wont", "didnt", "doesnt", "isnt", "havent", "shouldnt"}
+# A no sends nothing, and may give its reason ("cancel it, I can't afford that"): only a
+# negation of the cancel itself stops it.
+_NEGATED_NO = re.compile(r"(?:n't|\b(?:cant|cannot|wont))(?:\s+(?:want\s+to|wanna|just|ever|please))*"
+                         r"\s+(?:cancel|reject|kill)")
 
 
 def words_intent(text: str) -> dict:
     """Read a decision from the owner's own words. Returns ``{"intent": "approve"|"reject"|
     None, "strong": bool, "pure": bool, "numbers": [int]}``. ``pure`` is True when the message
     holds only decision words, filler and card numbers. A question, a hedge word, or a yes
-    and a no together give no intent."""
+    and a no together give no intent, and so does a negated yes or a negated cancel."""
     raw = str(text or "").strip().lower()
     toks = [t for t in _TOKEN.findall(raw) if t.strip() and t not in {".", ",", "!", ":", ";", "-", "—"}]
     nums = [int(t.lstrip("#")) for t in toks if t.lstrip("#").isdigit()]
@@ -382,6 +390,11 @@ def words_intent(text: str) -> dict:
     yes = {w for w in words if w in _YES}
     no = {w for w in words if w in _NO}
     if bool(yes) == bool(no) or any(w in _HEDGE for w in words):
+        return out
+    spoken = _APOSTROPHE.sub("'", raw)
+    if yes and any(w.endswith("n't") or w in _NEGATIONS for w in _TOKEN.findall(spoken)):
+        return out
+    if no and _NEGATED_NO.search(spoken):
         return out
     extra = [w for w in words if w not in _YES and w not in _NO and w not in _FILLER]
     out["pure"] = not extra
