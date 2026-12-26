@@ -146,6 +146,86 @@ def case_retry():
     r.eq("retry 400 not retried", len(op.calls), 1)
 
 
+def case_broken_answer():
+    """A cut-off or garbled answer through the real ``default_opener`` (a local server): the
+    client retries it, then raises ``EdgarError``."""
+    import socket
+    import threading
+
+    cut = b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{"
+    whole = b'HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\n{"ok": 1}'
+    chunk = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n{"
+
+    def serve(answers):
+        sock = socket.create_server(("127.0.0.1", 0))
+
+        def run():
+            for answer in answers:
+                conn, _ = sock.accept()
+                with conn:
+                    conn.recv(65536)
+                    conn.sendall(answer)
+            sock.close()
+
+        threading.Thread(target=run, daemon=True).start()
+        return f"http://127.0.0.1:{sock.getsockname()[1]}/x"
+
+    for name, answer in (("short body", cut), ("cut chunk", chunk), ("bad status line", b"garbage\r\n\r\n")):
+        cl, fc = new_client(edgar.default_opener)
+        r.raises(f"broken {name}: EdgarError after the retries", lambda: cl.get(serve([answer] * 4)),
+                 edgar.EdgarError, "after 3 retries")
+        r.eq(f"broken {name}: retried like a network error", fc.sleeps, [1.0, 4.0, 16.0])
+    cl, fc = new_client(edgar.default_opener)
+    r.eq("broken once, then whole: the body", cl.get_json(serve([cut, whole])), {"ok": 1})
+
+
+def case_broken_exhibit_index():
+    """The exhibit index of an 8-K that needs it for its tier is cut off on every try. The
+    sweep leaves the filing unsaved, and a later sweep makes its event."""
+    from desk_fakes import seams, seed_desk
+    from test_desk_events import Routes, anet_drop, edit_recent, event_by_key, recent_index, settings_of
+    from lib.desk import events
+
+    acc = "0001596532-26-000174"
+    index = edgar.index_url(ANET, acc)
+    # An 8-K with item 7.01 is redecide only with an EX-99.
+    items = {"sub_anet": edit_recent(values={(recent_index("sub_anet", acc), "items"): "7.01,9.01"})}
+
+    class Cut(Routes):
+        def __call__(self, u, headers, timeout):
+            if u == index:          # what default_opener raises for a cut-off body
+                raise OSError("IncompleteRead")
+            return super().__call__(u, headers, timeout)
+
+    clock = FakeClock("2026-10-28T14:00:00Z").pin_market()
+    try:
+        with temp_root() as root:
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            out = events.sweep(led, settings=settings_of(root, led), seams=seams(opener=Cut(drop=items)))
+            with led.connect() as conn:
+                rows = conn.execute("SELECT COUNT(*) FROM filings WHERE accession=?", (acc,)).fetchone()[0]
+            r.eq("cut index: the filing is not saved", rows, 0)
+            r.ok("cut index: the sweep reports it", any(acc in x for x in out["errors"]), out["errors"])
+            events.sweep(led, settings=settings_of(root, led), seams=seams(opener=Routes(drop=items)))
+            r.ok("cut index: the next sweep makes the event", event_by_key(led, f"filing:{acc}") is not None)
+
+        class Blocked(Routes):
+            seen = False
+
+            def __call__(self, u, headers, timeout):
+                self.seen = self.seen or u == index
+                return (403, {}, b"blocked") if self.seen else super().__call__(u, headers, timeout)
+
+        with temp_root() as root:           # a 403 is a block, not a broken answer: it still pages
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            r.raises("cut index: a 403 from the index on still raises EdgarBlocked", lambda: events.sweep(
+                led, settings=settings_of(root, led), seams=seams(opener=Blocked(drop=items))), edgar.EdgarBlocked)
+    finally:
+        clock.unpin()
+
+
 def case_blocked():
     url = edgar.submissions_url(ANET)
     op = FakeOpener().add(url, 403, b"", exact=True)
@@ -491,7 +571,8 @@ def case_load_other():
         clock.unpin()
 
 
-CASES = [case_ua, case_limiter, case_retry, case_blocked, case_map, case_resolve,
+CASES = [case_ua, case_limiter, case_retry, case_broken_answer, case_broken_exhibit_index,
+         case_blocked, case_map, case_resolve,
          case_load_anet, case_load_again, case_load_other]
 
 if __name__ == "__main__":
