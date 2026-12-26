@@ -576,7 +576,43 @@ def case_queue_news_group():
         clock.unpin()
 
 
-CASES = [case_dedup, case_holding, case_lookthrough, case_others, case_queue, case_queue_news_group]
+def case_companyfacts_down():
+    """companyfacts answers 503 or 404 while a new 10-Q arrives: the sweep still makes the
+    10-Q's event, and a later sweep takes the facts."""
+    url = edgar.companyfacts_url("0001596532")
+
+    class Down(Routes):
+        def __init__(self, status):
+            super().__init__()
+            self.status = status
+
+        def __call__(self, u, headers, timeout):
+            if u == url:
+                return (self.status, {}, b"down")
+            return super().__call__(u, headers, timeout)
+
+    for status, misses in ((503, None), (404, "2")):   # the sweep also retries what is pending
+        clock = FakeClock(NOW).pin_market()
+        try:
+            with temp_root() as root:
+                seed_desk(root, opener=Routes(drop=anet_drop()))
+                led = root.led()
+                events.sweep(led, settings=settings_of(root, led), seams=seams(opener=Down(status)))
+                r.ok(f"facts {status}: the 10-Q event is made", event_by_key(led, f"filing:{ANET_10Q}") is not None)
+                r.eq(f"facts {status}: the facts stay pending",
+                     json.loads(one(led, "SELECT value FROM bridge_state WHERE key=?", events.XBRL_PENDING_KEY)),
+                     [f"ANET|0001596532|{ANET_10Q}"])
+                r.eq(f"facts {status}: the misses counted",
+                     one(led, "SELECT value FROM bridge_state WHERE key=?", f"xbrl_wait:{ANET_10Q}"), misses)
+                run_sweep(root, led)
+                r.ok(f"facts {status}: a later sweep takes the facts",
+                     one(led, "SELECT COUNT(*) FROM xbrl_facts WHERE accession=?", ANET_10Q) > 0)
+        finally:
+            clock.unpin()
+
+
+CASES = [case_dedup, case_holding, case_lookthrough, case_others, case_queue, case_queue_news_group,
+         case_companyfacts_down]
 
 if __name__ == "__main__":
     for case in CASES:
