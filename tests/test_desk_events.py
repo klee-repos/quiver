@@ -610,6 +610,16 @@ def case_companyfacts_down():
         finally:
             clock.unpin()
 
+    clock = FakeClock(NOW).pin_market()     # a 403 is a block, not an outage: it still raises
+    try:
+        with temp_root() as root:
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            r.raises("facts 403: the sweep raises", lambda: events.sweep(
+                led, settings=settings_of(root, led), seams=seams(opener=Down(403))), edgar.EdgarBlocked)
+    finally:
+        clock.unpin()
+
 
 CASES = [case_dedup, case_holding, case_lookthrough, case_others, case_queue, case_queue_news_group,
          case_companyfacts_down]
