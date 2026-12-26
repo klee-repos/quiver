@@ -5,8 +5,6 @@ import logging
 import pandas as pd
 import yfinance as yf
 from yfinance.exceptions import YFRateLimitError
-from stockstats import wrap
-from typing import Annotated
 import os
 from .config import get_config
 from .utils import safe_ticker_component
