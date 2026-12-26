@@ -302,7 +302,9 @@ def _store_snapshot(conn, *, now: str, portfolio_d: dict, positions: dict, qts: 
 
 
 def _daily_loss(led, conn, sett: dict, equity: float, now: str) -> tuple:
-    """(halted_now, drop_pct). The first snapshot of the day sets the baseline."""
+    """(halted_now, drop_pct). The first snapshot of the day sets the baseline. ``drop_pct``
+    is the fall from the baseline. After the owner lifted a daily-loss halt, the day halts
+    again only when the equity falls by the limit from the level that halt reported."""
     day = market.trading_day_et()
     row = conn.execute("SELECT baseline_equity, halted FROM day_baseline WHERE trade_date=?", (day,)).fetchone()
     if row is None:
@@ -311,10 +313,16 @@ def _daily_loss(led, conn, sett: dict, equity: float, now: str) -> tuple:
         return False, 0.0
     base, halted = float(row[0]), bool(row[1])
     drop = (base - equity) / base * 100.0 if base > 0 else 0.0
-    if not halted and round(drop, 9) >= float(sett["daily_loss_halt_pct"]):
+    limit = float(sett["daily_loss_halt_pct"])
+    ref, ref_name, fall = base, "baseline", drop
+    resumed = _num(store.get_state(conn, proposals.resumed_equity_key(day)))
+    if resumed and base > 0 and round((base - resumed) / base * 100.0, 9) >= limit:
+        ref, ref_name, fall = resumed, "resumed level", (resumed - equity) / resumed * 100.0
+    if not halted and round(fall, 9) >= limit:
         conn.execute("UPDATE day_baseline SET halted=1, halt_reason=? WHERE trade_date=?",
-                     (f"daily loss {drop:.2f}% >= {sett['daily_loss_halt_pct']}% (equity {equity:.2f} "
-                      f"vs baseline {base:.2f})", day))
+                     (f"{proposals.LOSS_HALT_PREFIX}{fall:.2f}% >= {sett['daily_loss_halt_pct']}% "
+                      f"(equity {equity:.2f} vs {ref_name} {ref:.2f})", day))
+        store.set_state(conn, proposals.loss_halt_key(day), equity)
         return True, drop
     return False, drop
 

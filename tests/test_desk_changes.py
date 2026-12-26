@@ -520,6 +520,32 @@ def case_resume():
              row["halt_reason"])
         r.ok("resume: KILL untouched", c.root.kill.exists() and c.root.kill.read_text() == "stop")
 
+        # The loss the owner resumed at does not halt the day again. A further 20% does.
+        def halts_at(minutes_ago, equity):
+            c.snap(at=store.iso(c.clk.now - timedelta(minutes=minutes_ago)), equity=equity)
+            return c.led.is_halted(market.trading_day_et())
+
+        r.eq("resume: the next snapshot with the same loss does not halt again", halts_at(4, 1500.0), False)
+        r.eq("resume: just under 20% below the resumed level does not halt", halts_at(3, 1201.0), False)
+        r.eq("resume: 20% below the resumed level halts again", halts_at(2, 1200.0), True)
+
+    # Only the loss that the halt reported is waived. A loss that grew while the day was halted
+    # halts again, and so does a loss under an audit halt, whose card shows no loss.
+    for label, audit in (("a daily-loss halt, and the loss grew", False), ("an audit halt", True)):
+        with case() as c:
+            day = market.trading_day_et()
+            c.snap(at=store.iso(c.clk.now - timedelta(minutes=20)), equity=2000.0)
+            if audit:
+                c.snap(at=store.iso(c.clk.now - timedelta(minutes=15)), equity=1900.0)
+                c.led.mark_halted(day, "audit: test")
+            else:
+                c.snap(at=store.iso(c.clk.now - timedelta(minutes=15)), equity=1500.0)
+            c.snap(at=store.iso(c.clk.now - timedelta(minutes=10)), equity=1100.0)
+            confirm(c, {"kind": "resume_trading"})
+            r.eq(f"resume: {label}: resumed", c.led.is_halted(day), False)
+            c.snap(equity=1100.0)
+            r.eq(f"resume: {label}: the next check halts on the loss", c.led.is_halted(day), True)
+
 
 # --- revalidate -------------------------------------------------------------------------------
 
