@@ -546,6 +546,52 @@ def case_resume():
             c.snap(equity=1100.0)
             r.eq(f"resume: {label}: the next check halts on the loss", c.led.is_halted(day), True)
 
+    # The waiver ends when the day is back inside the limit, before or after the Confirm tap.
+    for label, before, after in (("recovered after the resume", None, 2000.0),
+                                 ("recovered while halted", 1900.0, None)):
+        with case() as c:
+            day = market.trading_day_et()
+            c.snap(at=store.iso(c.clk.now - timedelta(minutes=20)), equity=2000.0)
+            c.snap(at=store.iso(c.clk.now - timedelta(minutes=15)), equity=1500.0)
+            if before:
+                c.snap(at=store.iso(c.clk.now - timedelta(minutes=12)), equity=before)
+            confirm(c, {"kind": "resume_trading"})
+            if after:
+                c.snap(at=store.iso(c.clk.now - timedelta(minutes=8)), equity=after)
+            c.snap(equity=1550.0)
+            r.eq(f"resume: {label}: the baseline limit halts again", c.led.is_halted(day), True)
+
+    # A limit raised past the resumed loss leaves nothing to waive.
+    with case() as c:
+        day = market.trading_day_et()
+        c.snap(at=store.iso(c.clk.now - timedelta(minutes=20)), equity=2000.0)
+        c.snap(at=store.iso(c.clk.now - timedelta(minutes=15)), equity=1500.0)
+        confirm(c, {"kind": "resume_trading"})
+        confirm(c, {"kind": "set_risk", "key": "daily_loss_halt_pct", "value": 40})
+        c.snap(equity=1100.0)
+        r.eq("resume: a raised limit is measured from the baseline", c.led.is_halted(day), True)
+
+    # An audit halt over a loss halt waives no loss. A second resume waives the second loss,
+    # and each reason reports the fall from the baseline.
+    with case() as c:
+        day = market.trading_day_et()
+        c.snap(at=store.iso(c.clk.now - timedelta(minutes=30)), equity=2000.0)
+        c.snap(at=store.iso(c.clk.now - timedelta(minutes=25)), equity=1500.0)
+        c.led.mark_halted(day, "audit: test")
+        confirm(c, {"kind": "resume_trading"})
+        c.snap(at=store.iso(c.clk.now - timedelta(minutes=20)), equity=1500.0)
+        r.eq("resume: an audit halt over a loss halt: the loss halts", c.led.is_halted(day), True)
+        confirm(c, {"kind": "resume_trading"})
+        c.snap(at=store.iso(c.clk.now - timedelta(minutes=15)), equity=1200.0)
+        confirm(c, {"kind": "resume_trading"})
+        c.snap(at=store.iso(c.clk.now - timedelta(minutes=10)), equity=1100.0)
+        r.eq("resume: a second resume waives the second loss", c.led.is_halted(day), False)
+        c.snap(equity=960.0)
+        reason = c.one("SELECT halt_reason FROM day_baseline WHERE trade_date=?", (day,))["halt_reason"]
+        r.ok("resume: the reason reports the whole daily loss and the resumed level",
+             reason.startswith("daily loss 52.00% >=")
+             and reason.endswith("vs baseline 2000.00, 20.00% below the resumed level 1200.00)"), reason)
+
 
 # --- revalidate -------------------------------------------------------------------------------
 
