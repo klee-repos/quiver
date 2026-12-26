@@ -267,8 +267,75 @@ def case_ingest_error():
             r.ok("ingest_error a 403 is recorded too", "EdgarBlocked" in (row["ingest_error"] or ""), dict(row))
 
 
+def case_sweep_blocked():
+    """SEC answers 403 partway through a new filing in the sweep: the sweep raises, and the
+    first sweep after the block ends still makes that filing's event."""
+    from desk_fakes import seams, seed_desk
+    from test_desk_events import Routes, anet_drop, edit_recent, event_by_key, recent_index, run_sweep, settings_of
+    from lib.desk import events
+
+    i8k = recent_index("sub_anet", ACC_8K)
+    # An 8-K with item 7.01 is redecide only with an EX-99, so its tier needs the index page.
+    items = {"sub_anet": edit_recent(values={(i8k, "items"): "7.01,9.01"})}
+    for name, url, accession, edit in (
+            ("document", edgar.archive_url(ANET, ACC_Q2, anet_filing(ACC_Q2)["primary_doc"]), ACC_Q2, None),
+            ("companyfacts", edgar.companyfacts_url(ANET), ACC_Q2, None),
+            ("exhibit index", edgar.index_url(ANET, ACC_8K), ACC_8K, items)):
+
+        class Blocked(Routes):
+            def __call__(self, u, headers, timeout):
+                if u == url:
+                    return (403, {}, b"blocked")
+                return super().__call__(u, headers, timeout)
+
+        clock = FakeClock("2026-10-28T14:00:00Z").pin_market()
+        try:
+            with temp_root() as root:
+                seed_desk(root, opener=Routes(drop=anet_drop()))
+                led = root.led()
+                r.raises(f"blocked {name}: the sweep raises", lambda: events.sweep(
+                    led, settings=settings_of(root, led), seams=seams(opener=Blocked(drop=edit))), edgar.EdgarBlocked)
+                run_sweep(root, led, drop=edit)
+                r.ok(f"blocked {name}: the next sweep makes the event",
+                     event_by_key(led, f"filing:{accession}") is not None)
+        finally:
+            clock.unpin()
+
+
+def case_sweep_blocked_shared_cik():
+    """Two tickers can share a CIK (GOOG, GOOGL), so a sweep can meet a row that the other
+    ticker stored. A 403 then leaves that row."""
+    from desk_fakes import seams, seed_desk
+    from test_desk_events import Routes, anet_drop, settings_of
+    from lib.desk import events
+
+    class Blocked(Routes):
+        def __call__(self, u, headers, timeout):
+            if u == edgar.companyfacts_url(ANET):
+                return (403, {}, b"blocked")
+            return super().__call__(u, headers, timeout)
+
+    clock = FakeClock("2026-10-28T14:00:00Z").pin_market()
+    try:
+        with temp_root() as root:
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            with led.connect() as conn:
+                edgar.insert_filing(conn, filing=anet_filing(ACC_Q2), cik=ANET, ticker="ANET.B",
+                                    tier="baseline", now=NOW)
+            r.raises("shared CIK: the blocked sweep raises", lambda: events.sweep(
+                led, settings=settings_of(root, led), seams=seams(opener=Blocked())), edgar.EdgarBlocked)
+            with led.connect() as conn:
+                rows = [tuple(x) for x in conn.execute("SELECT ticker, tier FROM filings WHERE accession=?",
+                                                       (ACC_Q2,))]
+            r.eq("shared CIK: the other ticker's row stays", rows, [("ANET.B", "baseline")])
+    finally:
+        clock.unpin()
+
+
 CASES = [case_to_text, case_page_lines, case_keys_10k, case_keys_10q, case_short, case_exhibits, case_s1,
-         case_fallback, case_rf_diff, case_rf_none, case_ingest_error]
+         case_fallback, case_rf_diff, case_rf_none, case_ingest_error,
+         case_sweep_blocked, case_sweep_blocked_shared_cik]
 
 if __name__ == "__main__":
     for case in CASES:
