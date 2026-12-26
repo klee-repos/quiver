@@ -217,6 +217,27 @@ def case_broken_exhibit_index():
                 self.seen = self.seen or u == index
                 return (403, {}, b"blocked") if self.seen else super().__call__(u, headers, timeout)
 
+        class Missing(Routes):
+            def __call__(self, u, headers, timeout):
+                if u == index:
+                    return (404, {}, b"")
+                return super().__call__(u, headers, timeout)
+
+        with temp_root() as root:           # a 404 is an answer: stored as before
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            events.sweep(led, settings=settings_of(root, led), seams=seams(opener=Missing(drop=items)))
+            with led.connect() as conn:
+                tiers = [x[0] for x in conn.execute("SELECT tier FROM filings WHERE accession=?", (acc,))]
+            r.eq("missing index: stored as record", tiers, ["record"])
+
+        with temp_root() as root:           # item 2.02 is redecide without the exhibits
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            results = {"sub_anet": edit_recent(values={(recent_index("sub_anet", acc), "items"): "2.02,7.01"})}
+            events.sweep(led, settings=settings_of(root, led), seams=seams(opener=Cut(drop=results)))
+            r.ok("cut index, tier known: the event is made", event_by_key(led, f"filing:{acc}") is not None)
+
         with temp_root() as root:           # a 403 is a block, not a broken answer: it still pages
             seed_desk(root, opener=Routes(drop=anet_drop()))
             led = root.led()
