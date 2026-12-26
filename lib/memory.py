@@ -17,12 +17,6 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-# Minimum age (in trade-date days) before a decision's directional outcome is
-# scored. Mirrors the framework's old 5-day holding window — short enough to
-# build memory steadily, long enough to be a meaningful directional read.
-HOLDING_DAYS = 5
-
-
 _BULLISH = {"buy", "overweight"}
 _BEARISH = {"sell", "underweight"}
 

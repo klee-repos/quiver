@@ -415,12 +415,9 @@ def _migrate_broker_jobs_kind(conn) -> None:
         raise
 
 
-JOB_KINDS = ("analyze_event", "deep_dive", "classify_news", "reflect")
-
-
 def _migrate_jobs_kind(conn) -> None:
-    """Widen the ``jobs.kind`` CHECK of an older ledger to ``JOB_KINDS`` (plan §6.5 adds
-    ``reflect``). SQLite cannot change a CHECK in place, so this rebuilds the table and
+    """Widen the ``jobs.kind`` CHECK of an older ledger to allow ``reflect`` (plan §6.5).
+    SQLite cannot change a CHECK in place, so this rebuilds the table and
     keeps every row and id. It runs before ``DESK_SCHEMA``. It does nothing on a fresh
     ledger (no table yet) or on a widened one. The check runs again inside the write lock,
     so two processes that start together rebuild the table once."""
