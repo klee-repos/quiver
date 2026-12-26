@@ -36,7 +36,6 @@ from lib import market  # noqa: E402
 from lib import notify  # noqa: E402
 from lib import storage  # noqa: E402
 from lib import memory  # noqa: E402
-from lib import universe  # noqa: E402
 from lib import attribution  # noqa: E402 — read-only diagnostic
 from lib import errlog  # noqa: E402
 from lib import fsutil  # noqa: E402
@@ -490,7 +489,7 @@ def _benchmark_plan_rows(led, sidecar, fill_only: bool) -> list:
     series, sessions = sidecar["series"], sidecar["sessions"]
     out = []
     for row in led.outcomes_for_backfill():
-        cur_b, cur_a = row.get("benchmark_return"), row.get("alpha")
+        cur_b = row.get("benchmark_return")
         if fill_only and cur_b is not None:
             continue
         new_b, why = benchmark_lib.window_return(
