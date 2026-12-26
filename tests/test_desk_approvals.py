@@ -969,7 +969,16 @@ def case_words():
                                ("cancel 51", "reject", True), ("yes but drop CEG", None, False),
                                ("yes?", None, False), ("no wait", None, False), ("don't approve", None, False),
                                ("Show it to me", None, False), ("Do you need me to review something", None, False),
-                               ("yes and no", None, False), ("sure, tell me more about it", None, False)):
+                               ("yes and no", None, False), ("sure, tell me more about it", None, False),
+                               ("don\u2019t approve", None, False), ("don\u2019t execute that", None, False),
+                               ("can't approve", None, False), ("I didn\u2019t approve that", None, False),
+                               ("won't confirm yet", None, False), ("I cannot approve", None, False),
+                               ("don\u2019t cancel", None, False), ("I don\u2019t want to cancel", None, False),
+                               ("cancel it, I can't afford that", "reject", False),
+                               ("cancel that order, it doesn\u2019t look right", "reject", False),
+                               ("I can't afford that, cancel it", "reject", False),
+                               ("kill it, this isn't what I want", "reject", False),
+                               ("reject it, I won\u2019t pay that", "reject", False)):
         got = approvals.words_intent(text)
         r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
 
@@ -1072,6 +1081,19 @@ def case_words():
         finally:
             fc.unpin()
 
+    # A phone types a curly apostrophe: "don\u2019t approve" must never send the order.
+    with fresh_root() as root:
+        fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
+        try:
+            p, _tg = trade(root, fc)
+            mid = p["tg_message_id"] + 1
+            _owner_says(root, "don\u2019t approve it", mid)
+            res = words(root, mid, at("2026-08-05T14:01:00Z"))
+            r.eq("words: a curly don't approve decides nothing and queues no order",
+                 (res, prop(root, p["id"])["state"], jobs(root, p["id"])), (None, "pending", []))
+        finally:
+            fc.unpin()
+
     # "no" rejects; KILL refuses a yes as it refuses a tap.
     with fresh_root() as root:
         fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
@@ -1087,6 +1109,19 @@ def case_words():
             res = words(root, p["tg_message_id"] + 2, at("2026-08-05T14:01:10Z"))
             r.eq("words: 'no' rejects the card", (res["ok"], prop(root, p["id"])["state"], res["messages"]),
                  (True, "rejected", [f"Rejected #{p['id']}. Nothing was sent."]))
+        finally:
+            fc.unpin()
+
+    # A cancel that gives its reason still stops a held order.
+    with fresh_root() as root:
+        fc = FakeClock("2026-08-05T20:40:00Z").pin_market()
+        try:
+            p, _tg = trade(root, fc, snap="2026-08-05T20:40:00Z", at="2026-08-05T20:44:00Z")
+            tap(root.led(), root.cfg(), cb(p), at("2026-08-05T20:46:00Z"))
+            _owner_says(root, "cancel it, I can't afford that", p["tg_message_id"] + 2, when="2026-08-05T21:00:00Z")
+            words(root, p["tg_message_id"] + 2, at("2026-08-05T21:00:00Z"))
+            r.eq("words: a cancel with a reason cancels the held order",
+                 (prop(root, p["id"])["state"], [j["status"] for j in jobs(root, p["id"])]), ("rejected", ["failed"]))
         finally:
             fc.unpin()
 
