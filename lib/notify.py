@@ -115,12 +115,6 @@ def _fmt_pct(v) -> str:
         return "—"
 
 
-def _money_short(v) -> str:
-    """$200 for a whole amount, $98.20 otherwise (the card form)."""
-    f = float(v)
-    return f"${f:,.0f}" if abs(f - round(f)) < 0.005 else f"${f:,.2f}"
-
-
 def _qty(q) -> str:
     s = f"{float(q):.6f}".rstrip("0").rstrip(".")
     return s or "0"
@@ -140,18 +134,6 @@ _TG_DETAIL_CAP = 600
 def _te(v) -> str:
     """Escape dynamic text for Telegram HTML (``quote=False``, as Telegram needs)."""
     return _html.escape(str(v if v is not None else ""), quote=False)
-
-
-def _tg_join(names) -> str:
-    """English list-join of ESCAPED names: "A", "A and B", "A, B and C"."""
-    xs = [_te(n) for n in names if n is not None and str(n).strip()]
-    if not xs:
-        return ""
-    if len(xs) == 1:
-        return xs[0]
-    if len(xs) == 2:
-        return f"{xs[0]} and {xs[1]}"
-    return ", ".join(xs[:-1]) + f" and {xs[-1]}"
 
 
 def _plain_join(items) -> str:
@@ -242,16 +224,6 @@ def _until(expires_at, now) -> str:
     return f"Open until {_clock(expires_at)} ET on {e.strftime('%A, %B')} {e.day}."
 
 
-def _when(ts, now) -> str:
-    """'9:40 AM ET', with the weekday and date when it is not today (ET)."""
-    t, n = _et(ts), _et(now)
-    if t is None:
-        return ""
-    if n is not None and t.date() == n.date():
-        return f"{_clock(ts)} ET"
-    return f"{_clock(ts)} ET on {t.strftime('%A, %B')} {t.day}"
-
-
 def _short_when(ts, now) -> str:
     """'9:40 AM ET', or 'Tue 9:40 AM ET' when it is not today (ET)."""
     t, n = _et(ts), _et(now)
@@ -263,34 +235,6 @@ def _short_when(ts, now) -> str:
 
 
 # --- proposal cards (§10.1 rule 5) -------------------------------------------------
-
-def _leg_sentence(leg: dict, first: bool, plan_moves: bool = False) -> str:
-    t = _te(leg["ticker"])
-    verb = ("Buy" if leg["side"] == "buy" else "Sell") if first else ("then buy" if leg["side"] == "buy" else "then sell")
-    if leg["side"] == "buy":
-        shares = float(leg["dollars"]) / float(leg["quote"]) if leg.get("quote") else 0.0
-        s = (f"{verb} {_money_short(leg['dollars'])} of {t}, about {shares:,.1f} shares at "
-             f"{_fmt_money(leg['quote'])}.")
-    else:
-        value = float(leg["quantity"]) * float(leg["quote"])
-        s = (f"{verb} {_qty(leg['quantity'])} shares of {t}, about {_money_short(round(value, 2))} at "
-             f"{_fmt_money(leg['quote'])}.")
-    if not first:
-        s = s[0].upper() + s[1:]
-    now_w, after_w, target_w = leg.get("weight_now"), leg.get("weight_after"), leg.get("target_weight")
-    if now_w is not None and after_w is not None and target_w is not None:
-        if plan_moves:
-            # The plan moves when the order fills (§10.6): the next sentence says how.
-            s += f" That takes {t} from {now_w:.1f}% of the account to {target_w:.1f}%."   # the plan's number
-        elif abs(after_w - target_w) < 0.05:
-            s += f" That takes {t} from {now_w:.1f}% of the account to the {target_w:.1f}% we planned."
-        elif leg.get("exit"):
-            s += f" That takes {t} from {now_w:.1f}% of the account to {after_w:.1f}%, on its way out."
-        else:
-            s += (f" That takes {t} from {now_w:.1f}% of the account to {after_w:.1f}%, on the way to the "
-                  f"{target_w:.1f}% we planned.")
-    return s
-
 
 def _sentence(text) -> str:
     """End a free-text clause with a full stop, so the next sentence reads cleanly."""

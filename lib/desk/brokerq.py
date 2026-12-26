@@ -112,11 +112,6 @@ class QueryError(ValueError):
     """A tool name or arguments the desk may not send. The text goes back to the model."""
 
 
-def catalog() -> dict:
-    """What the desk can call, for the tool description and an error text."""
-    return {"reads": READS, "actions": ACTIONS}
-
-
 def validate(tool: str, args, pages=1) -> dict:
     """The job payload for one call, or ``QueryError``. ``account_number`` is never taken
     from the model: ``quiver-broker`` adds the configured account."""

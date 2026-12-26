@@ -47,7 +47,6 @@ SNAPSHOT_FRESH = timedelta(minutes=50)
 SNAPSHOT_AFTER_CLOSE = timedelta(minutes=45)
 DAILY_AFTER_CLOSE = timedelta(minutes=15)
 SNAPSHOT_WAIT_S = 180
-NEWS_EVENT_MAX_AGE = timedelta(days=7)
 
 
 def default_systemctl(args):

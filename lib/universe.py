@@ -16,10 +16,6 @@ _WEIGHT_SUM_TOLERANCE = 0.5
 _CASH_SLEEVE = "Cash"
 
 
-def _upper_set(xs) -> set:
-    return {str(x).upper() for x in (xs or [])}
-
-
 def tradable_universe(rows, cash_sleeve_ticker: str = "SGOV") -> List[str]:
     """The engine tickers eligible for analysis from a book's holding rows.
 
