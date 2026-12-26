@@ -15,7 +15,6 @@ No table is ever dropped. Retired tables stay in the file and nothing reads them
 
 from __future__ import annotations
 
-import hashlib
 import sqlite3
 import uuid
 from contextlib import contextmanager

@@ -28,7 +28,6 @@ import math
 from dataclasses import dataclass
 from typing import List, Optional, Sequence
 
-import numpy as np
 import pandas as pd
 
 
