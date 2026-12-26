@@ -341,7 +341,7 @@ def sweep(led, *, settings: dict, seams: Seams, statuses=("holding", "watch", "c
                     raise
                 except edgar.EdgarError as e:
                     out["errors"].append(f"{ticker} {f['accession']}: {e}")
-                    if not isinstance(e, (edgar.EdgarNotFound, edgar.EdgarBlocked)) and \
+                    if not isinstance(e, edgar.EdgarNotFound) and \
                             filing_tier(f["form"], f.get("items"), ["EX-99"]) != filing_tier(f["form"], f.get("items")):
                         # The exhibits decide the tier, and a stored row is never tiered
                         # again: leave it unsaved, so the next sweep asks once more.
