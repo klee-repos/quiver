@@ -24,6 +24,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 from collections import deque
 from typing import Optional
 
@@ -131,7 +132,7 @@ def _decode_body(headers: dict, body: bytes) -> bytes:
     if "gzip" in enc or body[:2] == b"\x1f\x8b":
         try:
             return gzip.decompress(body)
-        except (OSError, EOFError) as e:
+        except (OSError, EOFError, zlib.error) as e:
             raise EdgarError(f"bad gzip body: {e}") from e
     return body
 
