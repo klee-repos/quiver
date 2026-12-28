@@ -372,8 +372,8 @@ _NEGATIONS = {"cant", "cannot", "wont", "didnt", "doesnt", "isnt", "havent", "sh
               "arent", "aint", "wasnt", "werent", "hasnt", "hadnt", "mustnt", "neednt", "donot", "dnt"}
 # A no sends nothing, and may give its reason ("cancel it, I can't afford that"): only a
 # negation of the cancel itself stops it.
-_NEGATED_NO = re.compile(r"(?:n't|\b(?:cant|cannot|wont))(?:[ \t]+(?:want[ \t]+to|wanna|just|ever))*"
-                         r"[ \t]+(?:cancel|reject|kill)")
+_NEGATED_NO = re.compile(r"(?:n't|\b(?:" + "|".join(sorted(_NEGATIONS)) + r"))"
+                         r"(?:[ \t]+(?:want[ \t]+to|wanna|just|ever))*[ \t]+(?:cancel|reject|kill)")
 
 
 def words_intent(text: str) -> dict:
