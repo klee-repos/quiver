@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import logging
 import re
 import sys
 from pathlib import Path
@@ -641,11 +642,17 @@ def case_corrupt_gzip():
     for name, url, made in (("facts", edgar.companyfacts_url("0001596532"), True),
                             ("submissions", edgar.submissions_url("0001596532"), False)):
         clock = FakeClock(NOW).pin_market()
+        logged, handler = [], logging.Handler(logging.WARNING)
+        handler.emit = lambda rec: logged.append(rec.getMessage())
+        events.log.addHandler(handler)
         try:
             with temp_root() as root:
                 seed_desk(root, opener=Routes(drop=anet_drop()))
                 led = root.led()
                 out = events.sweep(led, settings=settings_of(root, led), seams=seams(opener=Corrupt(url)))
+                r.ok(f"corrupt {name}: the log names it", any("bad gzip body" in x for x in logged), logged)
+                r.eq(f"corrupt {name}: a damaged answer is not counted as a companyfacts miss",
+                     one(led, "SELECT value FROM bridge_state WHERE key=?", f"xbrl_wait:{ANET_10Q}"), None)
                 r.eq(f"corrupt {name}: the sweep finishes, and the 10-Q event is made only with its filing list",
                      event_by_key(led, f"filing:{ANET_10Q}") is not None, made)
                 if name == "submissions":
@@ -656,6 +663,7 @@ def case_corrupt_gzip():
                      event_by_key(led, f"filing:{ANET_10Q}") is not None
                      and one(led, "SELECT COUNT(*) FROM xbrl_facts WHERE accession=?", ANET_10Q) > 0)
         finally:
+            events.log.removeHandler(handler)
             clock.unpin()
 
 
