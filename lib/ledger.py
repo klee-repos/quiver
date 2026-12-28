@@ -509,11 +509,14 @@ class Ledger:
     def clear_halt(self, trade_date: str, note: str, conn=None) -> int:
         """Lift today's daily-loss halt (a confirmed ``resume_trading`` proposal). Appends
         ``note`` to ``halt_reason``. Returns the rows changed (0 when the day is not halted).
-        The KILL file is never touched here."""
+        It also forgets the day's halt page, so a later halt pages again. The KILL file is
+        never touched here."""
         with self._use(conn) as c:
             cur = c.execute(
                 "UPDATE day_baseline SET halted=0, halt_reason=COALESCE(halt_reason, '') || ? "
                 "WHERE trade_date=? AND halted=1", ("; " + note, trade_date))
+            if cur.rowcount:
+                c.execute("DELETE FROM notifications WHERE trade_date=? AND kind='halt'", (trade_date,))
             return int(cur.rowcount or 0)
 
     def is_halted(self, trade_date: str, conn=None) -> bool:

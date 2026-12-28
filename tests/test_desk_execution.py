@@ -2265,6 +2265,36 @@ def t_snapshot():
                 c.snap(equity=1600.0)
                 r.eq("snapshot: the next baseline ends the halt", (c.led.is_halted("2026-08-06"),
                                                                     c.led.get_baseline("2026-08-06").baseline_equity), (False, 1600.0))
+    # a halt the owner lifted, then a new one the same day: each halt pages
+    with case("snapshot second halt") as c:
+        def snap_job(equity):
+            c.clk.advance(600)
+            with c.led.connect() as conn:
+                store.enqueue_snapshot_job(conn, requested_by="monitor", now=c.now())
+            run_job(c, None, {"snap": std(equity=equity)})
+
+        def halt_pages():
+            return len([t for t in c.pages.sent if "halted trading" in t])
+
+        snap_job(1600.0)
+        r.eq("second halt: the first halt pages", halt_pages(), 1)
+        with c.led.transaction() as conn:
+            built = proposals.build_change(conn, c.cfg, change={"kind": "resume_trading"},
+                                           rationale="The owner asked.", evidence=[], created_by="desk")
+        outbox.send_change_card(c.led, c.box, c.cfg, built["proposal_id"])
+        p = c.prop(built["proposal_id"])
+        res = approvals.handle_tap(c.led, c.cfg, callback_data=f"p:{p['id']}:{p['nonce']}:a", from_id=OWNER,
+                                   chat_id=CHAT, message_id=p["tg_message_id"], owner_ids=[OWNER],
+                                   now_dt=c.clk.now)
+        r.ok("second halt: resumed", res.get("ok") and not c.led.is_halted("2026-08-05"), res)
+        snap_job(1600.0)
+        r.eq("second halt: the waived loss neither halts nor pages",
+             (c.led.is_halted("2026-08-05"), halt_pages()), (False, 1))
+        snap_job(1280.0)
+        r.eq("second halt: a further 20% halts again", c.led.is_halted("2026-08-05"), True)
+        r.eq("second halt: the new halt pages", halt_pages(), 2)
+        snap_job(1200.0)
+        r.eq("second halt: a day that stays halted does not page again", halt_pages(), 2)
     # the real CLI: snapshot-commit and snapshot-prepare shapes
     with case("snapshot cli", snap=False) as c:
         with c.led.connect() as conn:
