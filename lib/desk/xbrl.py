@@ -29,7 +29,6 @@ from typing import Optional
 
 from lib.desk import edgar, store
 
-COMPANYFACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik10}.json"
 TAXONOMIES = ("us-gaap", "ifrs-full", "dei")
 MAX_MISSES = 10
 SHARES_CONCEPT = ("dei", "EntityCommonStockSharesOutstanding")
@@ -83,10 +82,6 @@ class XbrlError(ValueError):
 def cik10(cik) -> str:
     """The 10-digit, zero-padded CIK string."""
     return f"{int(str(cik).strip()):010d}"
-
-
-def companyfacts_url(cik) -> str:
-    return COMPANYFACTS_URL.format(cik10=cik10(cik))
 
 
 # --- ingest --------------------------------------------------------------------------
@@ -148,7 +143,7 @@ def ingest_after_filing(conn, client, *, cik, accession: str, now: str) -> str:
     if misses >= MAX_MISSES:
         return "gave_up"
     try:
-        cf = client.get_json(companyfacts_url(cik))
+        cf = client.get_json(edgar.companyfacts_url(cik))
     except edgar.EdgarNotFound:
         cf = None                       # no companyfacts file yet: a miss
     if isinstance(cf, dict) and has_accession(cf, accession):
