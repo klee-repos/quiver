@@ -9,6 +9,7 @@ Run: .venv/bin/python tests/test_desk_events.py
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 import sys
@@ -621,8 +622,45 @@ def case_companyfacts_down():
         clock.unpin()
 
 
+def case_corrupt_gzip():
+    """A gzip answer with a damaged stream (``zlib.error``) is a bad answer like any other: the
+    sweep reports it and goes on, and a 10-Q whose companyfacts are damaged keeps its event."""
+    good = gzip.compress(b"{}" * 100)
+    bad = good[:10] + b"\xff" * 8 + good[18:]
+
+    class Corrupt(Routes):
+        def __init__(self, url):
+            super().__init__()
+            self.url = url
+
+        def __call__(self, u, headers, timeout):
+            if u == self.url:
+                return (200, {"Content-Encoding": "gzip"}, bad)
+            return super().__call__(u, headers, timeout)
+
+    for name, url, made in (("facts", edgar.companyfacts_url("0001596532"), True),
+                            ("submissions", edgar.submissions_url("0001596532"), False)):
+        clock = FakeClock(NOW).pin_market()
+        try:
+            with temp_root() as root:
+                seed_desk(root, opener=Routes(drop=anet_drop()))
+                led = root.led()
+                out = events.sweep(led, settings=settings_of(root, led), seams=seams(opener=Corrupt(url)))
+                r.eq(f"corrupt {name}: the sweep finishes, and the 10-Q event is made only with its filing list",
+                     event_by_key(led, f"filing:{ANET_10Q}") is not None, made)
+                if name == "submissions":
+                    r.ok("corrupt submissions: the sweep reports it",
+                         any("bad gzip body" in x for x in out["errors"]), out["errors"])
+                run_sweep(root, led)
+                r.ok(f"corrupt {name}: a later sweep has the event and the facts",
+                     event_by_key(led, f"filing:{ANET_10Q}") is not None
+                     and one(led, "SELECT COUNT(*) FROM xbrl_facts WHERE accession=?", ANET_10Q) > 0)
+        finally:
+            clock.unpin()
+
+
 CASES = [case_dedup, case_holding, case_lookthrough, case_others, case_queue, case_queue_news_group,
-         case_companyfacts_down]
+         case_companyfacts_down, case_corrupt_gzip]
 
 if __name__ == "__main__":
     for case in CASES:
