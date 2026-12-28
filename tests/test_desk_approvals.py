@@ -989,7 +989,13 @@ def case_words():
                                # Without its apostrophe, a negated cancel is still negated.
                                ("I wouldnt cancel that", None, False), ("you shouldnt cancel it", None, False),
                                ("dnt cancel", None, False), ("didnt want to cancel", None, False),
-                               ("cant you cancel it", "reject", False),
+                               ("cant you cancel it", "reject", False), ("you mustnt cancel it", None, False),
+                               ("no I wouldnt cancel that", None, False),
+                               # A complaint that names the cancel, then asks for it, is a plea.
+                               ("it hasnt cancelled yet, cancel it", "reject", False),
+                               ("it hasn\u2019t cancelled yet, cancel it", "reject", False),
+                               ("you didnt cancel it, cancel it now", "reject", False),
+                               ("cancel 51 it isnt cancelled", "reject", False),
                                # A plea to cancel, and a new line, are not a negated cancel.
                                ("sorry I can't please cancel", "reject", False),
                                ("I can\u2019t\ncancel it", "reject", False),

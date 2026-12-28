@@ -380,7 +380,8 @@ def words_intent(text: str) -> dict:
     """Read a decision from the owner's own words. Returns ``{"intent": "approve"|"reject"|
     None, "strong": bool, "pure": bool, "numbers": [int]}``. ``pure`` is True when the message
     holds only decision words, filler and card numbers. A question, a hedge word, or a yes
-    and a no together give no intent, and so does a negated yes or a negated cancel."""
+    and a no together give no intent. So does a negated yes, or a negated cancel with no plain
+    one beside it."""
     raw = str(text or "").strip().lower()
     toks = [t for t in _TOKEN.findall(raw) if t.strip() and t not in {".", ",", "!", ":", ";", "-", "—"}]
     nums = [int(t.lstrip("#")) for t in toks if t.lstrip("#").isdigit()]
@@ -395,7 +396,8 @@ def words_intent(text: str) -> dict:
     spoken = _APOSTROPHE.sub("'", raw)
     if yes and any(w.endswith("n't") or w in _NEGATIONS for w in _TOKEN.findall(spoken)):
         return out
-    if no and _NEGATED_NO.search(spoken):
+    # A plain cancel beside the negated one ("it hasnt cancelled, cancel it") is still a cancel.
+    if no and _NEGATED_NO.search(spoken) and not _STRONG_NO & set(_TOKEN.findall(_NEGATED_NO.sub(" ", spoken))):
         return out
     extra = [w for w in words if w not in _YES and w not in _NO and w not in _FILLER]
     out["pure"] = not extra
