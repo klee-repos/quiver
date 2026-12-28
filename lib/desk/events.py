@@ -388,6 +388,8 @@ def sweep(led, *, settings: dict, seams: Seams, statuses=("holding", "watch", "c
                         out["events"].append(eid)
             else:
                 out["watch_filings"].append(f"{ticker} {f['form']}")
+    for err in out["errors"]:  # the monitor does not read ``errors``: without this they leave no trace
+        log.warning("edgar sweep: %s", err)
     _xbrl_retry(led, client, settings=settings, seams=seams)
     return out
 
