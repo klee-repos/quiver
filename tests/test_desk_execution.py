@@ -2278,6 +2278,9 @@ def t_snapshot():
 
         snap_job(1600.0)
         r.eq("second halt: the first halt pages", halt_pages(), 1)
+        # Rows the resume must keep: another alert of today, and the halt page of another day.
+        c.led.mark_notified("2026-08-05", "auth_error", "today-auth", "1", c.now(), stage="broker_auth")
+        c.led.mark_notified("2026-08-04", "halt", "earlier-halt", "1", c.now(), stage="daily_loss_halt")
         with c.led.transaction() as conn:
             built = proposals.build_change(conn, c.cfg, change={"kind": "resume_trading"},
                                            rationale="The owner asked.", evidence=[], created_by="desk")
@@ -2287,6 +2290,9 @@ def t_snapshot():
                                    chat_id=CHAT, message_id=p["tg_message_id"], owner_ids=[OWNER],
                                    now_dt=c.clk.now)
         r.ok("second halt: resumed", res.get("ok") and not c.led.is_halted("2026-08-05"), res)
+        r.eq("second halt: the resume forgets only today's halt page",
+             (c.led.last_notified_hash("2026-08-05", "auth_error", "broker_auth"),
+              c.led.last_notified_hash("2026-08-04", "halt", "daily_loss_halt")), ("today-auth", "earlier-halt"))
         snap_job(1600.0)
         r.eq("second halt: the waived loss neither halts nor pages",
              (c.led.is_halted("2026-08-05"), halt_pages()), (False, 1))
