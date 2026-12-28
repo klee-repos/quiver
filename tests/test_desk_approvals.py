@@ -986,6 +986,10 @@ def case_words():
                                ("wouldnt approve", None, False), ("couldnt approve", None, False),
                                ("aint gonna approve", None, False), ("wasnt approved", None, False),
                                ("cant cancel", None, False),
+                               # Without its apostrophe, a negated cancel is still negated.
+                               ("I wouldnt cancel that", None, False), ("you shouldnt cancel it", None, False),
+                               ("dnt cancel", None, False), ("didnt want to cancel", None, False),
+                               ("cant you cancel it", "reject", False),
                                # A plea to cancel, and a new line, are not a negated cancel.
                                ("sorry I can't please cancel", "reject", False),
                                ("I can\u2019t\ncancel it", "reject", False),
