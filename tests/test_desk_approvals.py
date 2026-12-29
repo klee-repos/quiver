@@ -991,6 +991,8 @@ def case_words():
                                ("dnt cancel", None, False), ("didnt want to cancel", None, False),
                                ("cant you cancel it", "reject", False), ("you mustnt cancel it", None, False),
                                ("no I wouldnt cancel that", None, False),
+                               # Every negated cancel is set aside, not only the first one.
+                               ("I wouldnt cancel it, you shouldnt cancel it", None, False),
                                # A complaint that names the cancel, then asks for it, is a plea.
                                ("it hasnt cancelled yet, cancel it", "reject", False),
                                ("it hasn\u2019t cancelled yet, cancel it", "reject", False),

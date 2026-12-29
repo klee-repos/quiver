@@ -397,7 +397,8 @@ def words_intent(text: str) -> dict:
     if yes and any(w.endswith("n't") or w in _NEGATIONS for w in _TOKEN.findall(spoken)):
         return out
     # A plain cancel beside the negated one ("it hasnt cancelled, cancel it") is still a cancel.
-    if no and _NEGATED_NO.search(spoken) and not _STRONG_NO & set(_TOKEN.findall(_NEGATED_NO.sub(" ", spoken))):
+    rest, negated = _NEGATED_NO.subn(" ", spoken)
+    if no and negated and _STRONG_NO.isdisjoint(_TOKEN.findall(rest)):
         return out
     extra = [w for w in words if w not in _YES and w not in _NO and w not in _FILLER]
     out["pure"] = not extra
