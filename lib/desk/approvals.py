@@ -374,6 +374,8 @@ _NEGATIONS = {"cant", "cannot", "wont", "didnt", "doesnt", "isnt", "havent", "sh
 # negation of the cancel itself stops it.
 _NEGATED_NO = re.compile(r"(?:n't|\b(?:" + "|".join(sorted(_NEGATIONS)) + r"))"
                          r"(?:[ \t]+(?:want[ \t]+to|wanna|just|ever))*[ \t]+(?:cancel|reject|kill)")
+# "don't" is a hedge word, but the hedge check does not see a phone's curly "don’t".
+_DONT_CANCEL = re.compile(r"\bdon't(?:[ \t]+(?:want[ \t]+to|wanna|just|ever))*[ \t]+(?:cancel|reject|kill)")
 
 
 def words_intent(text: str) -> dict:
@@ -395,6 +397,8 @@ def words_intent(text: str) -> dict:
         return out
     spoken = _APOSTROPHE.sub("'", raw)
     if yes and any(w.endswith("n't") or w in _NEGATIONS for w in _TOKEN.findall(spoken)):
+        return out
+    if no and _DONT_CANCEL.search(spoken):
         return out
     # A plain cancel beside the negated one ("it hasnt cancelled, cancel it") is still a cancel.
     if no and _NEGATED_NO.search(spoken) and not _STRONG_NO & set(_TOKEN.findall(_NEGATED_NO.sub(" ", spoken))):
