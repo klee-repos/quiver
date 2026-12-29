@@ -999,7 +999,11 @@ def case_words():
                                # A plea to cancel, and a new line, are not a negated cancel.
                                ("sorry I can't please cancel", "reject", False),
                                ("I can\u2019t\ncancel it", "reject", False),
-                               ("cancel it, I don\u2019t want it", "reject", False)):
+                               ("cancel it, I don\u2019t want it", "reject", False),
+                               # A plea to keep the order stays one with a phone's apostrophe.
+                               ("don\u2019t cancel it, that cancel was a typo", None, False),
+                               ("don\u2019t cancel or reject it", None, False),
+                               ("it hasn\u2019t cancelled, I don\u2019t want it, cancel it", "reject", False)):
         got = approvals.words_intent(text)
         r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
 
@@ -1153,6 +1157,12 @@ def case_words():
             p, _tg = trade(root, fc, snap="2026-08-05T20:40:00Z", at="2026-08-05T20:44:00Z")
             res = tap(root.led(), root.cfg(), cb(p), at("2026-08-05T20:46:00Z"))
             r.eq("words: the tap holds the order", (res["ok"], res.get("held")), (True, "2026-08-06T13:40:00Z"))
+            _owner_says(root, "please don\u2019t cancel it, that cancel was a typo", p["tg_message_id"] + 1,
+                        when="2026-08-05T20:50:00Z")
+            res = words(root, p["tg_message_id"] + 1, at("2026-08-05T20:50:00Z"))
+            r.eq("words: a curly don't cancel keeps the held order",
+                 (res, prop(root, p["id"])["state"], [j["status"] for j in jobs(root, p["id"])]),
+                 (None, "approved", ["queued"]))
             _owner_says(root, "cancel it", p["tg_message_id"] + 2, when="2026-08-05T21:00:00Z")
             res = words(root, p["tg_message_id"] + 2, at("2026-08-05T21:00:00Z"))
             r.eq("words: 'cancel it' cancels the held order",
