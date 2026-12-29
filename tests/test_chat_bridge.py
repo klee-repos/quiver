@@ -746,11 +746,14 @@ def case_tap_in_turn():
         tap(w, prop, "a", qid="qt")
         until(lambda: bool(answers(w, "qt")))
         running = t.is_alive()
-        edited = bool(markups(w))
+        # The edit is the next request after the answer, so it may still be on its way. 1 s, no
+        # more: a card that keeps its old buttons invites a second tap.
+        edited = until(lambda: bool(markups(w)), 1.0)
+        edited_in_turn = edited and t.is_alive()
         t.join(20)
         r.eq("tap_in_turn: the answer is the result", (answers(w, "qt") or [{}])[0].get("text"), "Approved")
         r.ok("tap_in_turn: answered before the turn ends", running)
-        r.ok("tap_in_turn: the buttons are edited while the turn runs", edited and running)
+        r.ok("tap_in_turn: the buttons are edited while the turn runs", edited_in_turn)
         r.eq("tap_in_turn: approved", prop_state(w, prop["id"]), "approved")
         r.eq("tap_in_turn: the label", [e["reply_markup"]["inline_keyboard"][0][0]["text"] for e in markups(w)],
              ["Approved"])
