@@ -1003,6 +1003,9 @@ def case_words():
                                # A plea to keep the order stays one with a phone's apostrophe.
                                ("don\u2019t cancel it, that cancel was a typo", None, False),
                                ("don\u2019t cancel or reject it", None, False),
+                               ("please don\u2019t ever cancel it, that cancel was a typo", None, False),
+                               ("don\u2019t reject it, that reject was a typo", None, False),
+                               ("don\u2019t kill it, that cancel was a typo", None, False),
                                ("it hasn\u2019t cancelled, I don\u2019t want it, cancel it", "reject", False)):
         got = approvals.words_intent(text)
         r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
