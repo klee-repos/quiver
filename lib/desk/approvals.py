@@ -370,13 +370,30 @@ _APOSTROPHE = re.compile("(?<=[a-z])[\u2018\u2019\u201b\u02bc\u2032\u00b4\u0060\
 # A yes sends money, so any of these, or a word that ends in "n't", stops it.
 _NEGATIONS = {"cant", "cannot", "wont", "didnt", "doesnt", "isnt", "havent", "shouldnt", "wouldnt", "couldnt",
               "arent", "aint", "wasnt", "werent", "hasnt", "hadnt", "mustnt", "neednt", "donot", "dnt"}
-# What a negation must lead to for it to negate the cancel: "(just) cancel", "(want to) kill".
-_THEN_NO = r"(?:[ \t]+(?:want[ \t]+to|wanna|just|ever))*[ \t]+(?:cancel|reject|kill)"
+# The words that can stand between a negation and the verb that it negates. They add force
+# only: "wouldnt just cancel", "shouldnt even kill", "cant fucking cancel".
+_FORCE = r"want[ \t]+to|wanna|just|ever|even|actually|really|fucking|fuckin|dare|try[ \t]+to"
+_VERB = r"(?:cancel|reject|kill)"
+_THEN_NO = r"(?:[ \t]+(?:" + _FORCE + r"))*[ \t]+" + _VERB
+# "or" carries a negation to the next verb: "wouldnt cancel it or kill it". Only words that
+# name the order can stand between: "didnt cancel so fix it or kill it" asks for the kill.
+_OR_NO = (r"(?:\w*(?:[ \t]+(?:(?:it|that|this|them|the|order|trade|card)\b|#?\d+))*[ \t]*,?"
+          r"[ \t]*\bn?or" + _THEN_NO + r")*")
 # A no sends nothing, and may give its reason ("cancel it, I can't afford that"): only a
 # negation of the cancel itself stops it.
-_NEGATED_NO = re.compile(r"(?:n't|\b(?:" + "|".join(sorted(_NEGATIONS)) + r"))" + _THEN_NO)
-# "don't" is a hedge word, but the hedge check does not see a phone's curly "don’t".
-_DONT_CANCEL = re.compile(r"\bdon't" + _THEN_NO)
+_NEGATED_NO = re.compile(r"(?:n't|\b(?:" + "|".join(sorted(_NEGATIONS)) + r"))" + _THEN_NO + _OR_NO)
+# "don't" forbids: "don't you dare cancel it", "don't let it cancel", "I don't want you to
+# cancel it". It is a hedge word, but the hedge check does not see a phone's curly "don’t".
+_DONT_CANCEL = re.compile(r"\bdon't(?:[ \t]+(?:" + _FORCE + r"|you|u|go[ \t]+and"
+                          r"|let[ \t]+(?:it|that|this|them)(?:[ \t]+(?:get|be))?"
+                          r"|want[ \t]+(?:you|u)[ \t]+to))*[ \t]+" + _VERB)
+# "I don't want it cancelled" keeps the order. "I don't want it, cancel it" and "I don't want
+# it anymore cancel it" do not match, and ask for the cancel.
+_DONT_WANT_DONE = re.compile(r"\bdon't[ \t]+want[ \t]+(?:(?:it|that|this|them|#?\d+|(?:the|that|this)"
+                             r"[ \t]+(?:order|trade|card))[ \t]+)(?:(?:to[ \t]+)?(?:be|get)[ \t]+)?"
+                             r"(?:cancell?ed|killed|rejected)")
+# "why don't you cancel it" asks for the cancel.
+_WHY_DONT = re.compile(r"\bwhy[ \t]+(?:the[ \t]+(?:hell|fuck)[ \t]+)?don't[ \t]+(?:you|u|we)\b")
 
 
 def words_intent(text: str) -> dict:
@@ -399,7 +416,8 @@ def words_intent(text: str) -> dict:
     spoken = _APOSTROPHE.sub("'", raw)
     if yes and any(w.endswith("n't") or w in _NEGATIONS for w in _TOKEN.findall(spoken)):
         return out
-    if no and _DONT_CANCEL.search(spoken):
+    forbids = _WHY_DONT.sub(" ", spoken)
+    if no and (_DONT_CANCEL.search(forbids) or _DONT_WANT_DONE.search(forbids)):
         return out
     # A plain cancel beside the negated one ("it hasnt cancelled, cancel it") is still a cancel.
     rest, negated = _NEGATED_NO.subn(" ", spoken)
