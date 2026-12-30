@@ -23,7 +23,7 @@ _DECISION_CAP = 600
 
 # --- Canonical alert stages (single source of truth) -------------------------
 # Every pager agrees on the stage string for an event, because the alert dedup row is
-# keyed on (trade_date, kind, stage). Each §9.1 monitor step pages with its own name.
+# keyed on (trade_date, kind, stage). Each monitor step pages with its own name.
 AUTH_STAGE = "broker_auth"      # Robinhood login rejected (401)
 HALT_STAGE = "daily_loss_halt"  # the daily-loss check fired
 # critical = something stopped; warning = a best-effort step failed and retries.
@@ -234,7 +234,7 @@ def _short_when(ts, now) -> str:
     return f"{t.strftime('%a')} {_clock(ts)} ET"
 
 
-# --- proposal cards (§10.1 rule 5) -------------------------------------------------
+# --- proposal cards -----------------------------------------------------------------
 
 def _sentence(text) -> str:
     """End a free-text clause with a full stop, so the next sentence reads cleanly."""
@@ -252,7 +252,7 @@ def _card_row(leg: dict, plan_moves: bool) -> str:
     buy = leg["side"] == "buy"
     typ = leg.get("type") or "market"
     if typ != "market":
-        # A limit or stop order: whole shares at the owner's prices (owner, 2026-11-09).
+        # A limit or stop order: whole shares at the owner's prices.
         style = {"limit": f"limit {_fmt_money(leg.get('limit_price'))}",
                  "stop_market": f"stop {_fmt_money(leg.get('stop_price'))}",
                  "stop_limit": f"stop {_fmt_money(leg.get('stop_price'))} limit {_fmt_money(leg.get('limit_price'))}",
@@ -281,10 +281,9 @@ def _card_row(leg: dict, plan_moves: bool) -> str:
 
 
 def render_trade_card(model: dict) -> list:
-    """A trade card: a title, one line per order, the cash, and when it sends. The owner
-    reads it on a phone, so it is a short table, not prose (owner, 2026-11-09). The desk
-    talks the owner through it in the chat. The buttons sit on the last message; a typed
-    "yes" approves it too."""
+    """A trade card: a title, one line per order, the cash, and when it sends. A short
+    table, not prose: the owner reads it on a phone. The buttons sit on the last message;
+    a typed "yes" approves it too."""
     pid = model["id"]
     title = _CARD_TITLE.get(model.get("origin"), "Trade")
     if model.get("drift"):
@@ -355,7 +354,7 @@ def _join_parts(parts) -> str:
 
 
 def render_change_card(model: dict) -> list:
-    """A change card (§10.3) in prose, at most three messages. The buttons are Confirm
+    """A change card in prose, at most three messages. The buttons are Confirm
     and Reject on the last message."""
     pid = model["id"]
     ch = model["change"]
@@ -397,10 +396,8 @@ def render_change_card(model: dict) -> list:
                      f"in {g['horizon_months']} months.")
         parts.append(f"<i>{_te(summarize(ch['text'], 3000))}</i>")
     elif kind == "set_thesis":
-        # Short paragraphs: the reason, what it depends on, what would make us rethink it,
-        # and the prices. A long list joined into one sentence is hard to read on a phone.
-        # The reason and the prices only. The desk talks the owner through what it depends on
-        # and what would make us rethink it (owner, 2026-11-09: no wall of text).
+        # Only the reason and the prices, in short paragraphs (the owner reads it on a
+        # phone). The desk talks the owner through the rest in the chat.
         parts.append(f"Our reason to own {_te(ch['ticker'])}: {_te(_sentence(ch['summary']))}{_PARA}")
         fv = [ch.get("fair_value_low"), ch.get("fair_value_base"), ch.get("fair_value_high")]
         if all(v is not None for v in fv):
@@ -431,9 +428,9 @@ def render_change_card(model: dict) -> list:
 
 
 def render_change_applied(model: dict) -> str:
-    """The short note Python sends when a plan change applies from the owner's own message
-    (§10.6): what changed, in one or two sentences. It names the exact numbers, so a change
-    the owner did not ask for is seen at once. Prose only, no buttons."""
+    """The short note Python sends when a plan change applies from the owner's own message:
+    what changed, in one or two sentences. It names the exact numbers, so a change the
+    owner did not ask for is seen at once. Prose only, no buttons."""
     ch = model["change"]
     before = {str(k).upper(): float(v) for k, v in (model.get("before") or {}).items()}
     kind = ch["kind"]
@@ -479,7 +476,7 @@ def render_change_applied(model: dict) -> str:
     return text + " Tell me to undo it any time."
 
 
-# --- execution results (§11.1 step 9) ---------------------------------------------
+# --- execution results --------------------------------------------------------------
 
 _SKIP_TEXT = {
     "needs_app_approval": "Robinhood wants the {t} order approved in its app, so I did not send it.",
@@ -488,7 +485,7 @@ _SKIP_TEXT = {
 
 
 def render_execution_result(model: dict) -> str:
-    """One line per order (owner, 2026-11-09: no wall of text):
+    """One line per order:
     'Done.
     Sold SMH: 1.603 sh at $301.10 ($482.66)
     Bought CEG: $410.00, 1.595 sh at $257.05'
@@ -555,7 +552,7 @@ def render_requote(moves: list, *, phase: str = "sells", sells=None) -> str:
     return f"Prices moved ({moved}), so I placed nothing. New numbers below."
 
 
-# --- the close brief (§12) ----------------------------------------------------------
+# --- the close brief ----------------------------------------------------------------
 
 def render_brief(model: dict) -> list:
     """Two to four prose messages. A message with nothing to say is left out."""

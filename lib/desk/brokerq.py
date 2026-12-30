@@ -1,14 +1,13 @@
-"""Robinhood reads and no-money actions from the chat (owner, 2026-11-09).
+"""Robinhood reads and no-money actions from the chat.
 
-"Everything we have API or MCP access to, I want as a command I can call from chat." The
-desk's ``broker_read`` tool names one Robinhood tool and its arguments. This module checks
-the name against two lists and queues a ``query`` broker job. ``quiver-broker`` runs it with
-``QUERY.md``: one call, the raw result back through ``tick.py query-commit``. The desk never
-reaches Robinhood itself (wall 1).
+The desk's ``broker_read`` tool names one Robinhood tool and its arguments. This module
+checks the name against two lists and queues a ``query`` broker job. ``quiver-broker`` runs
+it with ``QUERY.md``: one call, the raw result back through ``tick.py query-commit``. The
+desk never reaches Robinhood itself.
 
   * ``READS``: tools that only read. They run on request.
   * ``ACTIONS``: watchlists, price alerts and scans. They move no money, so they run on the
-    owner's request with no card, as a plan change does (plan §10.6).
+    owner's request with no card.
 
 An order, a cancel, an option, a crypto trade, a bank or card tool is in neither list:
 orders go on a card (``propose_trade``), and the guard denies every other broker write.

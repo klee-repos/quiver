@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Spec for the desk execution path (plan §11; the test table of §18.4 `test_desk_execution.py`).
+"""Spec for the desk execution path.
 
 The suite drives the real code: ``tick.py`` (in process with a pinned clock, and as a real
 subprocess for the cases that do not depend on the time), ``lib/desk/execution.py``,
@@ -10,8 +10,7 @@ A scripted broker model (``Bot``) plays the ``claude -p`` child. It follows EXEC
 SNAPSHOT.md step by step. It sends EVERY tool call through ``broker_guard.evaluate`` first,
 as the PreToolUse hook does, and it records each call as stream-json events copied from the
 real CLI capture ``canary_guard.jsonl.gz`` (values changed only). The Robinhood answers are
-the captured files ``rh_snap``, ``rh_review_buy``/``rh_review_sell`` and ``rh_orders_live``
-with values changed (§18.1 rule 4). ``FILLED``/``PARTIAL`` come from ``tests/test_e2e_fills.py``.
+captured files with values changed.
 
 No network, no LLM, no broker. Each case has its own temp root.
 """
@@ -358,9 +357,9 @@ def orders_answer(orders):
 
 
 def foreign_ref(ref) -> str:
-    """Robinhood's own ``ref_id`` for the order of leg ``ref``. Robinhood does not echo the
-    client ref_id: client 81e748c5 came back as 01a16428-ff4c-743b-ada7-1f05229ba861
-    (``rh_place``). The value is a UUID that always differs from ``ref``."""
+    """Robinhood's own ``ref_id`` for the order of leg ``ref``. Robinhood does not echo the client
+    ref_id, so this is a UUID that always differs from ``ref``.
+    """
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"robinhood-order:{ref}"))
 
 
@@ -389,8 +388,9 @@ def order_from(leg_fields, *, oid, state="queued", created_at=None, qty=None, av
 
 def review_payload(fields, *, captured=None, cust=None, checks="keep", top_cust=None, form="dict",
                    drop_data_keys=(), drop_data=False):
-    """A PostToolUse payload for one review: the captured answer of the leg's side with its
-    values set to the leg (§18.3 rh_review; ``top_cust`` adds the one allowed key)."""
+    """A PostToolUse payload for one review: the captured answer of the leg's side with its values
+    set to the leg (``top_cust`` adds the one allowed key).
+    """
     base = copy.deepcopy(captured or (REVIEW_BUY if fields["side"] == "buy" else REVIEW_SELL))
     ti = base["tool_input"]
     for k in list(ti):
@@ -716,8 +716,9 @@ class Runner:
 
 @contextlib.contextmanager
 def case(name, *, at="2026-08-05T13:35:00Z", book=TEST_BOOK, snap=True, extra_config="", **snapkw):
-    """One case: a temp root, the seeded book, the first snapshot (the §18.4 ``snap`` values
-    unless given), a pinned clock, and every module path pointed at the root."""
+    """One case: a temp root, the seeded book, the first snapshot (the ``snap`` values unless
+    given), a pinned clock, and every module path pointed at the root.
+    """
     saved = (broker_guard.ROOT, run_broker.ROOT, rc.ROOT, rc.TICK_LOG, rc.VENV_PY, rc._maybe_alert,
              tick.REPO, tick.LEDGER_DB, tick.CONFIG_PATH, tick.time)
     with temp_root(extra_config=extra_config) as root:
@@ -778,7 +779,7 @@ def set_quote(sym, **vals):
 
 
 # =============================================================================================
-# prepare (§11.1 step 5; G7)
+# prepare
 # =============================================================================================
 
 def t_prepare():
@@ -796,7 +797,7 @@ def t_prepare():
         r.eq("prepare: returns account_number", prep.get("account_number"), "TEST1234")
         r.eq("prepare: returns the legs", [(l["symbol"], l["side"]) for l in prep.get("legs", [])], [("ANET", "buy")])
 
-    # G7: a drift-style proposal made after the close executes on the next session date.
+    # A drift-style proposal made after the close executes on the next session date.
     with case("prepare G7", at="2026-08-05T13:35:00Z") as c:
         c.at("2026-08-05T20:35:00Z")
         c.snap()
@@ -902,7 +903,7 @@ def t_prepare():
 
 
 # =============================================================================================
-# check_gate (§11.2 steps 2 and 5)
+# check_gate
 # =============================================================================================
 
 def t_check_gate():
@@ -1020,7 +1021,7 @@ def t_check_gate():
             pid, env = c.ready(["ANET"])
             out = c.check(pid, "sells", c.write("s.json", c.snapfile(**std(), mutate=mut)), env)
             r.eq(f"gate: a quote with {label} is refused", (out.get("action"), c.prop(pid)["state"]), ("none", "failed"))
-    # no venue_last_trade_time, fresh bid/ask: §11.2 prices it at the midpoint
+    # no venue_last_trade_time, fresh bid/ask: priced at the midpoint
     with case("gate quote no last time") as c:
         pid, env = c.ready(["ANET"])
         mut = set_quote("ANET", venue_last_trade_time=None, bid_price="149.900000", ask_price="150.100000")
@@ -1054,7 +1055,7 @@ def t_check_gate():
         out = c.check(pid, "sells", c.write("s.json", c.snapfile(**std(), mutate=mut)), env)
         r.eq("gate: a spread over 1% is refused in exec-check", (out.get("action"), c.prop(pid)["state"]), ("none", "failed"))
 
-    # G24: a raw result as a JSON string, or as MCP content blocks, reads the same
+    # A raw result as a JSON string, or as MCP content blocks, reads the same
     with case("gate raw forms") as c:
         pid, env = c.ready(["ANET"])
 
@@ -1182,7 +1183,7 @@ def t_check_gate_jobs():
 
 
 # =============================================================================================
-# requote_buys (§11.2 step 5)
+# requote_buys
 # =============================================================================================
 
 POS_B = {"ANET": 5, "SGOV": 11}
@@ -1256,7 +1257,7 @@ def t_requote_buys():
 
 
 # =============================================================================================
-# stopped (§11.1 steps 3 and 9)
+# stopped
 # =============================================================================================
 
 def t_stopped():
@@ -1369,7 +1370,7 @@ def placing_leg(c, tickers=("ANET",), *, spec=None):
 
 
 # =============================================================================================
-# canary (§11.1 step 2)
+# canary
 # =============================================================================================
 
 def _deny_dropped(events):
@@ -1499,7 +1500,7 @@ def t_canary():
 
 
 # =============================================================================================
-# audit (§11.1 step 9)
+# audit
 # =============================================================================================
 
 def t_audit():
@@ -1618,13 +1619,13 @@ def t_fields():
 
 
 # =============================================================================================
-# buy_clamp (§11.2 step 5; G9)
+# buy_clamp
 # =============================================================================================
 
 def t_buy_clamp():
     build_q = {**STD_Q, "ANET": 152.40}
     # "floor null" follows the plan's cash share (SGOV 60%) for a drift trade. An owner trade
-    # may spend the plan's cash (§10.6), so for it a null floor is no floor.
+    # may spend the plan's cash, so for it a null floor is no floor.
     for label, bp, floor, want_kind in (("floor 0", 150.0, 0.0, "clamp"), ("floor null", 150.0, None, "clamp"),
                                         ("floor null owner", 150.0, None, "clamp"),
                                         ("bp 500", 500.0, 0.0, "full"), ("bp 1e6", 1_000_000.0, 0.0, "full"),
@@ -1662,8 +1663,7 @@ def t_buy_clamp():
 
 
 def t_owner_money():
-    """§10.6: a sized owner buy keeps its size through exec-check when cash is under the plan's
-    cash share. The 2026-11-04 case: cash $1,160 of $2,000 (58%), the plan keeps 60%."""
+    """A sized owner buy keeps its size through exec-check when cash is under the plan's cash share."""
     pos = {"ANET": 3.4, "CEG": 1.1}
     with case("owner_money", positions=pos, buying_power=1160.0, equity=2000.0) as c:
         built = c.build([], orders=[{"ticker": "ANET", "buy_dollars": 80}])
@@ -1713,7 +1713,7 @@ def _refusal(fn):
 
 
 # =============================================================================================
-# input_path (G13)
+# input_path
 # =============================================================================================
 
 def t_input_path():
@@ -1734,7 +1734,7 @@ def t_input_path():
 
 
 # =============================================================================================
-# commit (§11.2 step 3; G25)
+# commit
 # =============================================================================================
 
 def t_commit():
@@ -1768,7 +1768,7 @@ def t_commit():
                                                                        '["Ensure this value is at least 1.00."]}'}],
              "broker_rejected"),
             ("other error body", lambda f: [{"type": "text", "text": "Error: 503 Service Unavailable"}], "placing"),
-            # gate B M3: a number in the text is never a status; only a leading 400/422 with a quoted field counts
+            # a number in the text is never a status; only a leading 400/422 with a quoted field counts
             ("a transport error with a $4xx amount", lambda f: [{"type": "text", "text":
                 "Error calling place_equity_order(symbol=ANET, dollar_amount=412.00): connection reset by peer"}],
              "placing"),
@@ -1800,7 +1800,7 @@ def t_commit():
 
 
 # =============================================================================================
-# review_gate (§11.3 --record-review; G27)
+# review_gate (--record-review)
 # =============================================================================================
 
 def _ceg_5(c):
@@ -1917,7 +1917,7 @@ def t_review_gate():
 
 
 # =============================================================================================
-# fills (§11.2 steps 4 and 6; §11.1 step 9)
+# fills
 # =============================================================================================
 
 POS_C = {"SMH": 4, "SGOV": 11}
@@ -2044,7 +2044,7 @@ def t_fills():
 
 
 # =============================================================================================
-# recovery (§11.1 step 4; G8)
+# recovery
 # =============================================================================================
 
 def _lost(c, **kw):
@@ -2144,7 +2144,7 @@ def t_recovery():
         r.eq("recovery resend: re-sent once with the same ref_id", [p["input"]["ref_id"] for p in places], [fields["ref_id"]])
         r.ok("recovery resend: a new checked_at after submitted_at", leg["checked_at"] > sub, (leg["checked_at"], sub))
         r.eq("recovery resend: submitted_at kept (the first allow only)", leg["submitted_at"], sub)
-        # gate B M2: a matched order restarts the miss count, so the placed phase counts its own misses.
+        # A matched order restarts the miss count, so the placed phase counts its own misses.
         r.eq("recovery resend: reconcile_attempts back to 0 once the re-sent order matches", leg["reconcile_attempts"], 0)
         r.eq("recovery resend: placed after the re-send", leg["state"], "placed")
         r.eq("recovery resend: one leg, one ref_id", [l["ref_id"] for l in c.legs(pid)], [fields["ref_id"]])
@@ -2226,7 +2226,7 @@ def t_recovery():
 
 
 # =============================================================================================
-# snapshot (§11.4)
+# snapshot
 # =============================================================================================
 
 def t_snapshot():
@@ -2322,7 +2322,7 @@ def t_snapshot():
 
 
 # =============================================================================================
-# child (§11.1 step 7)
+# child
 # =============================================================================================
 
 def t_child():
@@ -2428,7 +2428,7 @@ def t_wait():
 
 
 # =============================================================================================
-# run_broker.py main (§11.1 steps 1-3) as a real process with a fake claude binary
+# run_broker.py main as a real process with a fake claude binary
 # =============================================================================================
 
 def _fake_claude(dirpath: Path, guard_events) -> Path:
@@ -2482,7 +2482,7 @@ def t_main():
 
 
 # =============================================================================================
-# gate B review fixes (2026-10-28): M1 position gate, M2 miss count, M4 result binding, SEC-1
+# position gate, miss count, result binding, account number
 # =============================================================================================
 
 DENY_TEXT = ("Error: PreToolUse:mcp__robinhood-trading__place_equity_order hook error: "
@@ -2507,7 +2507,7 @@ def _placing_sells(c, tickers, spec):
 
 
 def t_gate_b():
-    # M4: a guard deny binds no leg; an order binds its own leg even when an error comes first.
+    # A guard deny binds no leg; an order binds its own leg even when an error comes first.
     with case("gate-b deny then order") as c:
         pid, env, fields = placing_leg(c)
         o = order_from(fields, oid="RH-A", state="confirmed")
@@ -2541,7 +2541,7 @@ def t_gate_b():
                 r.eq("gate-b M4: two error bodies and two legs bind nothing (both stay placing)",
                      [c2.leg(l["ref_id"])["state"] for l in legs2], ["placing", "placing"])
 
-    # M2: one snapshot read that misses a placed desk leg proves nothing; the second miss ends it.
+    # One snapshot read that misses a placed desk leg proves nothing; the second miss ends it.
     with case("gate-b miss count") as c:
         pid, env, fields = placing_leg(c)
         c.tick("exec-commit", "--proposal", pid, "--input",
@@ -2582,7 +2582,7 @@ def t_gate_b():
         r.ok("gate-b M2/M8: the result text never says 'I placed nothing' for a sent leg",
              "I placed nothing" not in closing and "I placed nothing" not in json.dumps(res), (closing, res))
 
-    # M1: no re-send when the live position shows the leg already executed.
+    # No re-send when the live position shows the leg already executed.
     with case("gate-b position gate") as c:
         pid, fields, b = _lost(c)
         rose = std(positions={**STD_POS, "ANET": STD_POS["ANET"] + 1.333333})
@@ -2601,7 +2601,7 @@ def t_gate_b():
                  execution._position_moved(conn, c.leg(fields["ref_id"]), {"ANET": {"quantity": STD_POS["ANET"]}}),
                  None)
 
-    # SEC-1: no ledger cell holds the account number after the snapshot paths run.
+    # No ledger cell holds the account number after the snapshot paths run.
     with case("gate-b account scan") as c:
         pid, env, fields = placing_leg(c)
         c.tick("exec-commit", "--proposal", pid, "--input",
@@ -2619,12 +2619,12 @@ def t_gate_b():
         r.eq("gate-b SEC-1: no ledger cell holds the account number", sorted(set(hits)), [])
 
 # =============================================================================================
-# held (§10.5 check 4): an Approve tap while the market cannot take the order
+# held: an Approve tap while the market cannot take the order
 # =============================================================================================
 
 
 def t_held():
-    # The live case of 2026-11-04: a card made after the close and tapped at once.
+    # A card made after the close and tapped at once.
     with case("held", at="2026-08-05T20:35:00Z") as c:
         c.at("2026-08-05T20:40:00Z")
         built = c.build(["ANET"])
@@ -2670,10 +2670,8 @@ def t_held():
         run_job(c, pid, {"sells": std(), "after": std(positions={"ANET": 3.333333, "CEG": 1, "SGOV": 11}, bp=100.0)})
         r.eq("held near the close: the next session executes it", c.prop(pid)["state"], "executed")
 
-    # The live case of 2026-11-09 (#49, and #44 on 11-06): a held order met a gap at the open
-    # (ANET +6%). It used the 1.5% limit, so every held order requoted and none traded. A held
-    # order sends, re-sized to the plan at the open price; only a gap over
-    # held_requote_tolerance_pct (8) requotes. An order that goes at once keeps the 1.5%.
+    # A held order sends through an open gap, re-sized to the plan at the open price; only a gap
+    # over held_requote_tolerance_pct (8) requotes. An order that goes at once keeps 1.5%.
     for move, sells_action, buys_action in ((1.06, "none", "place"), (1.09, "requote", None)):
         with case(f"held gap {move}", at="2026-08-05T20:35:00Z") as c:
             c.at("2026-08-05T20:40:00Z")
@@ -2761,7 +2759,7 @@ def t_held():
 
 
 # =============================================================================================
-# query jobs (2026-11-09): a Robinhood read, and a cancel from a confirmed card
+# query jobs: a Robinhood read, and a cancel from a confirmed card
 # =============================================================================================
 
 

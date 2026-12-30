@@ -1,4 +1,4 @@
-"""The deploy files against plan §15.1-§15.5: units, hooks, scripts, terraform, env examples.
+"""The deploy files: units, hooks, scripts, terraform, env examples.
 
 Plain asserts through ``Results``. No network, no systemd, no gcloud, no terraform. The
 shell scripts are parsed with ``bash -n``, and two small blocks of them run in bash with
@@ -91,7 +91,7 @@ def units_list(script: str) -> list:
     return m.group(1).split() if m else []
 
 
-# --- §15.1 the four desk services ---------------------------------------------------
+# --- the four desk services -------------------------------------------------------
 
 STATE = "/opt/quiver/state"
 LOGS = "/opt/quiver/logs"
@@ -163,7 +163,7 @@ for name, spec in SPEC.items():
          f"{STATE}/.cache" if spec["yfinance"] else None)
     r.ok(f"{name}: no npm_config_cache, no chat log", "npm_config_cache" not in env
          and "QUIVER_CHAT_LOG" not in env, env)
-    # Rule 2: only the monitor and the broker write /var/log/quiver (the tick.log the alerts read).
+    # Only the monitor and the broker write /var/log/quiver (the tick.log the alerts read).
     r.eq(f"{name}: QUIVER_TICK_LOG", env.get("QUIVER_TICK_LOG"),
          f"{VARLOG}/tick.log" if VARLOG in spec["rw"] else None)
     # A hidden path under state/ nests inside a writable path (systemd applies the deeper one).
@@ -193,7 +193,7 @@ if "quiver.service" in parsed:
     r.eq("monitor: TimeoutStartSec", one(parsed["quiver.service"]["Service"], "TimeoutStartSec"), "2400")
     r.ok("monitor: no [Install] (the timer starts it)", "Install" not in parsed["quiver.service"])
 
-# --- §15.1 path units and the timer -------------------------------------------------
+# --- path units and the timer -----------------------------------------------------
 
 for name, trigger, service in (("quiver-worker.path", "worker", "quiver-worker.service"),
                                ("quiver-broker.path", "broker", "quiver-broker.service")):
@@ -226,7 +226,7 @@ if "quiver-claude-update.service" in parsed:
 r.ok("the intel units are gone", not (DEPLOY / "quiver-intel.service").exists()
      and not (DEPLOY / "quiver-intel.timer").exists())
 
-# --- §11.3 settings.json and canary_fail.json ---------------------------------------
+# --- settings.json and canary_fail.json -------------------------------------------
 
 GUARD = "/opt/quiver/.venv/bin/python /opt/quiver/deploy/runner/broker_guard.py"
 WANT_SETTINGS = {
@@ -299,8 +299,8 @@ r.eq("healthcheck: live check names", list(hc.LIVE_ORDER),
 r.eq("healthcheck: every live check has a function", set(hc.LIVE_ORDER), {n for n, _ in hc.LIVE})
 r.eq("healthcheck: desk_tools runs last (it scrubs os.environ)", hc.LIVE[-1][0], "desk_tools")
 
-# desk_tools ran a whole desk turn with live tools: the model's say("OK") reached the owner's
-# chat (2026-10-29). Now the check denies every tool and allows one turn.
+# The desk_tools check must deny every tool and allow one turn, so nothing reaches the
+# owner's chat.
 import asyncio as _aio  # noqa: E402
 import claude_agent_sdk as _sdk  # noqa: E402
 _opts = hc.deny_all_tools(_sdk.ClaudeAgentOptions(max_turns=40), str(REPO))
@@ -468,7 +468,7 @@ r.ok("backup: counts proposals and documents", {"proposals", "documents"} <= set
      backup._COUNT_TABLES)
 r.ok("backup: no ticker_action", "ticker_action" not in backup._COUNT_TABLES)
 
-# --- §15.2 shell scripts --------------------------------------------------------------
+# --- shell scripts ----------------------------------------------------------------
 
 SCRIPTS = (GCP / "setup.sh", GCP / "update.sh", GCP / "bootstrap-gcp.sh", DEPLOY / "claude-update.sh")
 for path in SCRIPTS:
@@ -654,7 +654,7 @@ r.eq("bootstrap-gcp.sh: the fixed key list", m.group(1).split() if m else None,
       "TELEGRAM_ALERT_CHAT_IDS", "SEC_USER_AGENT", "ALPHA_VANTAGE_API_KEY"])
 r.ok("bootstrap-gcp.sh: still pushes STRATEGY_YAML", 'put STRATEGY_YAML "$(cat strategy.yaml)"' in boot)
 
-# --- §15.3/§15.4 terraform ------------------------------------------------------------
+# --- terraform --------------------------------------------------------------------
 
 tf = (GCP / "terraform" / "main.tf").read_text(encoding="utf-8")
 m = re.search(r"log_patterns = \{([^}]*)\}", tf)
@@ -679,7 +679,7 @@ r.ok("variables.tf: machine_type default e2-medium", m and 'default     = "e2-me
 ex = (GCP / "terraform" / "terraform.tfvars.example").read_text(encoding="utf-8")
 r.ok("terraform.tfvars.example: e2-medium", re.search(r'^machine_type\s*=\s*"e2-medium"', ex, re.M))
 
-# --- §15.3 env examples and .gitignore ------------------------------------------------
+# --- env examples and .gitignore --------------------------------------------------
 
 
 def assigned(text: str) -> dict:

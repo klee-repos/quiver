@@ -58,7 +58,7 @@ allows as reactions. The desk has no `react` tool.
 ### One thing at a time (the agenda)
 
 Background work never blasts you. The analyst's reports and cards, the drift check and the
-close brief wait on the agenda (`lib/desk/agenda.py`, plan §4.8). The desk brings them up
+close brief wait on the agenda (`lib/desk/agenda.py`). The desk brings them up
 one at a time, like an assistant with a list.
 
 - When you are free, the bridge opens the next item and the desk tells you about it in its
@@ -111,7 +111,7 @@ one word for each idea (for example "what one share is worth", not "fair value")
 ### The price ladder
 
 Ask what the desk thinks of a name, how it looks now, or whether to buy, add or sell. The
-desk answers with the price ladder (`price_ladder`, plan §8.6). First its view: where today's
+desk answers with the price ladder (`price_ladder`). First its view: where today's
 price sits against the cases, and what the plan says. Then one line per price, cheapest
 first: the price, its name (if things go badly, a good price to buy more, the middle case,
 today, a good price to sell some, if things go very well), what you pay as a multiple of a
@@ -252,7 +252,7 @@ and your rules).
 | `start_deep_dive` | D | Queues a deep-dive for the analyst, with an optional `focus` (the owner's question). One at a time per ticker, at most 6 a day. |
 | `record_verdict` | A | Closes an event's analysis: `intact`, `strengthened`, `weakened`, or `broken`, with the analyst's chance that the name beats SPY over the window. Python grades that chance later. |
 | `record_forecast` | A | A deep-dive's chance that the name beats SPY over 90 days. |
-| `curate_lessons` | reflect | Adds or retires lessons. Python checks each change (§6.5 of the plan). |
+| `curate_lessons` | reflect | Adds or retires lessons. Python checks each change. |
 | `withdraw_proposal` | D, A | Withdraws a pending proposal that the desk made. |
 
 **Proposal tools (you tap):**
@@ -272,7 +272,7 @@ for word.
 
 ### The plan follows the conversation
 
-A request in chat moves the plan. Only an order waits for a tap (plan §10.6).
+A request in chat moves the plan. Only an order waits for a tap.
 
 - "Buy $50 of VRT", "sell half my SMH", "take VRT to 9%": the desk sends one trade card with
   the size you asked for. The card says how the plan moves ("VRT goes from 7.0% to 8.8% of
@@ -360,7 +360,7 @@ after your tap, the desk tells you: "The broker has not started #41 yet."
 updates, each tap in that batch changes nothing. The bridge answers "I was offline when you
 tapped. Tap again." and keeps the buttons.
 
-**A "yes" in chat approves the card** (owner, 2026-11-09). Python reads a plain reply ("yes",
+**A "yes" in chat approves the card**. Python reads a plain reply ("yes",
 "approve", "do it", "cancel 51") and decides the card as a tap does, with no desk turn
 (`approvals.handle_words`). A weak word ("yes", "ok", "no") decides only when the card is the
 desk's last message; a strong word ("approve", "cancel") or the card number always does. A
@@ -394,7 +394,7 @@ and section, a finding id, or a metric.
 
 ## What the desk learns
 
-Plan §6.5 gives the full rules. The short form:
+The rules in short:
 
 - **Each call is a forecast.** Each analyst verdict, each deep-dive and each card writes the
   chance that the name beats SPY over a fixed window: 30 days for a headline or a price
@@ -439,7 +439,7 @@ off the order path. [README.md](../README.md#the-nine-walls) lists all nine.
    `Secrets` object. Then `scrub_process_env()` deletes every `os.environ` key outside a
    short allowlist, before the first SDK client starts. No tool returns a secret.
 4. **Approval only by the owner.** `lib/desk/approvals.py` is the only code that approves:
-   `handle_tap` for a tap, `handle_words` for the owner's typed "yes" (2026-11-09). Python
+   `handle_tap` for a tap, `handle_words` for the owner's typed "yes". Python
    reads the owner's stored message; a model never decides the intent. The desk's
    `approve_card` only names a card and an owner message of the turn.
 5. **Owner allowlist by user id.** A message or a tap counts only from an owner `from.id`,
@@ -510,7 +510,7 @@ Do not stop the chat for long. It is the only path for taps. Taps that arrive wh
 down act as old taps when it starts (see "What happens on a tap").
 
 
-## Orders, cancels and Robinhood from the chat (2026-11-09)
+## Orders, cancels and Robinhood from the chat
 
 - **Approve in words.** Reply "yes, approve", "do it" or "approve 51". Python reads the
   words and decides the card; the buttons still work. "cancel" stops an order held for the

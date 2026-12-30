@@ -4,19 +4,19 @@
 Every subcommand prints one JSON line and catches every exception into
 ``{"error": ...}`` with exit code 1. The broker runbooks (EXECUTE.md, SNAPSHOT.md) and
 ``deploy/runner/run_broker.py`` call the execution subcommands; the monitor calls the
-scoring ones; the cutover calls ``desk-seed``. All guardrails live here in Python, never
+scoring ones; the operator runs ``desk-seed`` once. All guardrails live here in Python, never
 in a model's judgment.
 
 Subcommands:
-  exec-prepare / exec-check / exec-commit   the execute job (plan §11)
-  snapshot-prepare / snapshot-commit        the snapshot job (plan §11.4)
+  exec-prepare / exec-check / exec-commit   the execute job
+  snapshot-prepare / snapshot-commit        the snapshot job
   query-commit                              a query job: one Robinhood read for the desk (QUERY.md)
   fills / wait / auth-stop                  runbook helpers
   reflect / benchmark-fetch / benchmark-backfill / goal-track / prune   after the close
-  learn-grade                               grade the forecasts of the journal (plan §6.5)
+  learn-grade                               grade the forecasts of the journal
   flow-record / flow-suggest / attribution / factors-fetch / strategy-history /
   decision-proof / send-test                operator tools
-  desk-seed                                 the one-time cutover seed (plan §16)
+  desk-seed                                 the one-time seed
   desk-review                               queue a deep-dive review of each holding
 """
 
@@ -59,8 +59,8 @@ CONFIG_PATH = Path(os.environ.get("QUIVER_CONFIG") or (REPO / "config.yaml"))
 AUTH_STOP_SENTINEL = "QUIVER_AUTH_STOP"
 
 
-# Bulky, reconstructable artifacts the retention sweep ages out (state of record
-# is the ledger, never these). Kept here so `prune` and any future caller agree.
+# Bulky, reconstructable artifacts the retention sweep ages out (state of record is the
+# ledger, never these).
 PRUNE_TARGETS = [
     REPO / "state" / "cache",
     REPO / "logs" / "desk",
@@ -104,22 +104,20 @@ def _run_strategy_set(cfg, led, data) -> dict:
     now_iso = data.get("now_iso") or market.now_et().isoformat()
     equity = _to_float(data.get("equity"))
     if equity is None or equity <= 0:
-        # No equity in --input. Use the latest baseline (total account value, the base of the
-        # goal return). A goal with no start_equity gives no goal return: goal-track wrote no
-        # row from 2026-08-07 to 2026-10-13 for this reason.
+        # No equity in --input: use the latest baseline (total account value). A goal with no
+        # start_equity gives no goal return.
         _series = led.baseline_equity_series() or []
         _known = [r["baseline_equity"] for r in _series
                   if r.get("baseline_equity") and str(r.get("trade_date")) <= day]
         equity = float(_known[-1]) if _known else None
     book = sc.book(sc.default_book)
-    # Component D3: capture the PRIOR active book before we supersede it, so we can diff
-    # and log each changed weight / added / removed holding to the strategy_change_log.
+    # Capture the PRIOR active book before superseding it, to log each changed, added or
+    # removed holding to strategy_change_log.
     prior_goal = led.get_active_goal()
     prior_targets = (led.active_target_portfolio(
         prior_goal["id"], statuses=("active", "exiting", "removed")) if prior_goal else [])
-    # ATOMIC: the goal + ALL its holdings commit together (one transaction) or not
-    # at all. A partial write (crash mid-setup) would leave a truncated book that
-    # reconciliation reads as "everything else is unmanaged" -> mass liquidation.
+    # ATOMIC: the goal + ALL its holdings commit together or not at all. A truncated book
+    # reads as "everything else is unmanaged".
     goal_fields = {
         "created_at": now_iso, "target_return_pct": sc.goal.target_return_pct,
         "horizon_months": sc.goal.horizon_months, "benchmark": sc.goal.benchmark,
@@ -135,9 +133,8 @@ def _run_strategy_set(cfg, led, data) -> dict:
                  "quotable": h.quotable, "proxy_ticker": h.proxy_ticker,
                  "updated_at": now_iso} for h in book.holdings]
     gid = led.set_strategy_goal_with_holdings(goal=goal_fields, holdings=holdings)
-    # D3: diff the new book against the prior one + log the strategic changes (best-effort
-    # — a change-log hiccup must never block setup). Also a min-interval note (D3) when the
-    # book is re-set sooner than advised, surfacing churn without blocking it.
+    # Diff the new book against the prior one and log the strategic changes (best-effort: a
+    # change-log error must never block setup).
     changes = []
     try:
         prior_by_tk = {str(t["ticker"]).upper(): t for t in prior_targets}
@@ -175,15 +172,13 @@ def cmd_goal_track(args) -> dict:
 
 
 def _run_goal_track(cfg, led) -> dict:
-    """Best-effort goal-progress snapshot (never stops a tick). Records a
-    goal_tracking row from the ledger equity curve + the active goal.
+    """Best-effort goal-progress snapshot (never stops a run). Records a goal_tracking row
+    from the ledger equity curve + the active goal.
 
-    Also runs deposit auto-capture (observability side): DETECTS suspected external cash
-    flows from day-over-day baseline jumps and SURFACES them (`suspected_flows`), and —
-    only when `cfg.goal_auto_capture_flows` — AUTO-WRITES the settled/persisted ones to
-    `cash_flows`. This never touches sizing, order placement, or the daily-loss halt (none
-    of them read `cash_flows`); its only downstream effect is the deposit-adjusted goal
-    return + coarse regime. Fully wrapped: a hiccup here can never break goal-track."""
+    Also detects suspected external cash flows from day-over-day baseline jumps and returns
+    them (`suspected_flows`); it writes them to `cash_flows` only when
+    `cfg.goal_auto_capture_flows`. Never touches sizing, order placement or the daily-loss
+    halt. Fully wrapped: an error here can never break goal-track."""
     import lib.goal as goal_mod
     goal = led.get_active_goal()
     if not goal:
@@ -225,14 +220,11 @@ def _run_goal_track(cfg, led) -> dict:
 
 
 def cmd_flow_suggest(args) -> dict:
-    """Read-only: list SUSPECTED external cash flows the operator should confirm.
+    """Read-only: list SUSPECTED external cash flows for the operator to confirm.
 
-    Detects day-over-day baseline-equity jumps too large to be market moves and prints
-    ready-to-run `flow-record` commands for each — the ops hook that replaces hand-digging
-    Robinhood transfer history. Records NOTHING; the operator confirms each (a jump could be
-    a genuine large market move on a concentrated book). Use the SUGGESTED trade_date: it is
-    the day the deposit entered the equity curve, which is the date the deposit-adjusted
-    return must strip it on."""
+    Prints a ready-to-run `flow-record` command for each day-over-day equity jump too large
+    to be a market move. Records NOTHING: a jump can be a real move. Use the SUGGESTED
+    trade_date, the day the deposit entered the equity curve."""
     import lib.goal as goal_mod
     cfg, led = _cfg_and_ledger()
     goal = led.get_active_goal()
@@ -250,11 +242,10 @@ def cmd_flow_suggest(args) -> dict:
 
 
 def cmd_flow_record(args) -> dict:
-    """Record one external cash flow so goal-progress can deposit-adjust the return.
+    """Record one external cash flow so goal progress can deposit-adjust the return.
 
-    amount > 0 = deposit, < 0 = withdrawal; trade_date defaults to today (ET). This is an
-    ops/observability utility ONLY — it feeds the goal/digest deposit-adjusted return and the
-    coarse goal-regime; it touches sizing, order placement, and the daily-loss halt in NO way.
+    amount > 0 = deposit, < 0 = withdrawal; trade_date defaults to today (ET). It never
+    touches sizing, order placement or the daily-loss halt.
     """
     cfg, led = _cfg_and_ledger()
     data = _load_input(args)
@@ -270,13 +261,8 @@ def cmd_flow_record(args) -> dict:
 
 
 def _jsonable_series(hist) -> dict:
-    """Coerce a price frame to {date: {open, close}} with plain Python floats.
-
-    The coercion is the point: pandas Timestamps are not JSON keys, numpy scalars
-    are not JSON values, and NaN serializes to invalid JSON. Doing it here means a
-    vendor quirk yields a smaller sidecar rather than an unserializable payload
-    that would raise outside any handler.
-    """
+    """Coerce a price frame to {date: {open, close}} with plain Python floats, so a pandas
+    Timestamp, numpy scalar or NaN can't make the sidecar unserializable."""
     out = {}
     try:
         for idx, row in hist.iterrows():
@@ -311,11 +297,9 @@ def _book_tickers() -> list:
 def cmd_factors_fetch(args) -> dict:
     """OPERATOR-RUN price fetcher for the attribution diagnostic.
 
-    Deliberately NOT invoked by run_tick.py: it draws no wall-clock budget from a
-    tick and no tick phase reads its output. Like the event-risk producer it runs
-    as its own process with an outer timeout and ALWAYS writes a day-stamped
-    sidecar (an empty series on total failure), because a stalled socket cannot be
-    caught by try/except -- only by process death.
+    Run it as its own process with an outer timeout (a stalled socket can only be bounded by
+    process death). It ALWAYS writes a day-stamped sidecar, with an empty series on total
+    failure.
     """
     day = str(getattr(args, "date", "") or market.trading_day_et())
     payload = {"trading_day": day, "series": {}, "source": None}
@@ -376,9 +360,8 @@ def _benchmark_path():
 
 
 def _load_benchmark():
-    """Read the benchmark sidecar. NOT day-stamp gated: a backfill is a historical
-    operation, and per-window completeness is enforced by the calendar rule in
-    lib.benchmark rather than by how fresh the file is."""
+    """Read the benchmark sidecar. NOT day-stamp gated: a backfill is historical, and
+    lib.benchmark's calendar rule enforces completeness per window."""
     try:
         raw = json.loads(_benchmark_path().read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
@@ -395,15 +378,9 @@ def _load_benchmark():
 def _benchmark_sessions(series, day: str) -> list:
     """The XNYS session calendar to ship alongside a benchmark series.
 
-    Extracted so a test can drive the REAL rule instead of re-implementing it. That is
-    not cosmetic: this function shipped once bounded by ``max(series)``, and because both
-    test fixtures hand-wrote a calendar the producer could never emit, nothing caught it.
-
-    It MUST extend PAST the series. lib.benchmark anchors a target to the last session on
-    or before it and refuses when that session is absent from the series; a calendar that
-    stops where the series stops can never contain such a session, so the refusal goes
-    structurally dead exactly at the tail -- and the tail is where the original defect
-    lived (a series ending 2026-07-02 pricing a window ending 2026-07-06, 2.2x low).
+    It MUST extend PAST the series: lib.benchmark refuses when the anchor session is absent
+    from the series, and a calendar that stops where the series stops can never contain such
+    a session.
     """
     import pandas_market_calendars as mcal
 
@@ -414,16 +391,14 @@ def _benchmark_sessions(series, day: str) -> list:
 
 
 def cmd_benchmark_fetch(args) -> dict:
-    """OPERATOR/RUNNER-RUN price fetcher for the benchmark measurement.
+    """Price fetcher for the benchmark measurement, run by the monitor or the operator.
 
-    Own process with an outer timeout, and ALWAYS writes a sidecar (an empty series
-    on total failure), because a stalled socket can only be bounded by process death.
+    Own process with an outer timeout; ALWAYS writes a sidecar (an empty series on total
+    failure).
 
-    Uses auto_adjust=False and the raw Close ON PURPOSE, unlike factors-fetch: the
-    position leg of every outcome is a PRICE return between two broker quotes with no
-    dividend credit, so the market leg must be a price return too. A total-return
-    series would overstate the benchmark by its dividend yield and bias every alpha
-    negative. (Close is already split-adjusted, so this is not a split hazard.)
+    Uses auto_adjust=False and the raw Close ON PURPOSE, unlike factors-fetch: the position
+    leg of an outcome is a PRICE return with no dividend credit, so the market leg must be
+    too, or every alpha is biased negative. (Close is already split-adjusted.)
     """
     bench = str(getattr(args, "benchmark", "") or DEFAULT_BENCHMARK).upper()
     day = str(getattr(args, "date", "") or market.trading_day_et())
@@ -472,10 +447,8 @@ def _benchmark_plan_rows(led, sidecar, fill_only: bool) -> list:
             series=series, start_date=row.get("trade_date"),
             end_date=str(row.get("resolved_at") or "")[:10], sessions=sessions)
         dret = row.get("directional_return")
-        # alpha ONLY where the position leg exists, so `alpha non-NULL` stays a subset
-        # of `directional_return non-NULL`. That subset relation is what keeps the
-        # graded sample size fixed, which is what keeps any name from crossing the
-        # calibration min_n cliff on a re-measurement.
+        # alpha ONLY where the position leg exists, so re-measuring never changes the graded
+        # sample size (calibration has a min_n cliff).
         new_a = (dret - new_b) if (new_b is not None and dret is not None) else None
         same = ((cur_b is None and new_b is None)
                 or (cur_b is not None and new_b is not None and abs(cur_b - new_b) <= 1e-12))
@@ -497,9 +470,8 @@ def _benchmark_plan_rows(led, sidecar, fill_only: bool) -> list:
 def cmd_benchmark_backfill(args) -> dict:
     """Recompute outcomes.benchmark_return/alpha from the sidecar. DRY-RUN unless --apply.
 
-    The track record (``get_track_record``, the close brief) reads alpha; nothing in the
-    order path reads it. ``--max-rows`` still bounds the unattended path: a large backlog
-    is left for a reviewed run.
+    The track record reads alpha; nothing in the order path does. ``--max-rows`` bounds the
+    unattended path: a larger backlog is left for a reviewed run.
     """
     apply = bool(getattr(args, "apply", False))
     fill_only = bool(getattr(args, "fill_only", False))
@@ -526,15 +498,12 @@ def cmd_benchmark_backfill(args) -> dict:
     out["counts"] = counts
     out["examined"] = len(rows)
     out["changes"] = len(changes)
-    # Refusal reasons are the audit trail for anything left NULL -- surface them
-    # rather than reporting a silent "unchanged".
+    # Surface the refusal reasons for anything left NULL, not a silent "unchanged".
     out["refusals"] = sorted({r["reason"] for r in rows
                               if r["reason"] and r["kind"] in ("unchanged", "cleared")})[:5]
 
-    # Bound the UNATTENDED path by construction. Filling a NULL re-bases the scorecard
-    # from absolute return onto alpha, so a large backlog re-prices the book just as
-    # surely as correcting a wrong value does; only the row count separates routine
-    # measurement from a reviewable change.
+    # Bound the UNATTENDED path: filling a NULL re-bases the scorecard onto alpha just as a
+    # correction does, so only the row count separates routine from reviewable.
     if max_rows > 0 and len(changes) > max_rows:
         out["reason"] = (f"backlog of {len(changes)} rows exceeds --max-rows {max_rows}; "
                          "run a reviewed `tick.py benchmark-backfill` (dry-run), then --apply")
@@ -566,10 +535,8 @@ def cmd_benchmark_backfill(args) -> dict:
 
 
 def cmd_decision_proof(args) -> dict:
-    """Print the stored proof bundle for one decision id (Component B observability).
-
-    Shows the consistency verdict + its inputs (prior stance, plan_trigger, basis
-    change, flip count) so a human can audit WHY a decision was allowed or suppressed."""
+    """Print the stored proof bundle for one decision id, so a human can audit why a decision
+    was allowed or suppressed."""
     led = Ledger(LEDGER_DB)
     d = led.get_decision(int(args.id))
     if not d:
@@ -586,10 +553,8 @@ def cmd_decision_proof(args) -> dict:
 
 
 def cmd_strategy_history(args) -> dict:
-    """Print the recent strategic-change audit trail (Component D observability).
-
-    The append-only record of every regime/book/weight/status change with from->to +
-    trigger + reason + proof — so a posture/weight flip-flop is detectable after the fact."""
+    """Print the append-only strategic-change audit trail (from->to, trigger, reason,
+    proof)."""
     led = Ledger(LEDGER_DB)
     goal = led.get_active_goal()
     if not goal:
@@ -600,13 +565,10 @@ def cmd_strategy_history(args) -> dict:
 
 
 def cmd_send_test(args) -> dict:
-    """Send a REAL alert through lib.telegram using the production env resolution.
+    """Send a REAL alert through lib.telegram with the production env resolution.
 
-    The deploy acceptance gate: it exercises the exact TELEGRAM_BOT_TOKEN / chat-id path the
-    live alert senders use, so a missing token or a wrong chat id is caught now, not during a
-    real 2am incident (the [6/6] healthcheck can't see it — it only load_config's). Pass
-    ``--to`` to target specific chat id(s) for the test. (QUIVER_TELEGRAM_DISABLE=1 builds the
-    message without sending — used by the offline tests.)
+    The deploy acceptance check for the live token / chat-id path. ``--to`` targets specific
+    chat id(s). QUIVER_TELEGRAM_DISABLE=1 builds the message without sending.
     """
     from lib import telegram  # local: ops-layer network egress, not the trading brain
     cfg, led = _cfg_and_ledger()
@@ -685,7 +647,7 @@ def cmd_reflect(args) -> dict:
                 ignored_benchmarks += 1
         alpha = (dret - bench) if (dret is not None and bench is not None) else None
         scored = "both" if (unrealized is not None or realized is not None) else "directional"
-        # F7/P7: grade whether the recorded stop/target plan held (PTJ "no curve" accountability).
+        # Did the recorded stop/target plan hold?
         adherence = memory.plan_adherence(dec, price_now)
 
         led.record_outcome(
@@ -704,7 +666,7 @@ def cmd_reflect(args) -> dict:
         "results": results,
     }
     if ignored_benchmarks:
-        # Say so out loud. A silently-dropped input is how the old measurement rotted.
+        # Surface a dropped input.
         out["ignored_benchmark_returns"] = ignored_benchmarks
         out["benchmark_note"] = ("benchmark_return is computed by Python, not accepted here; "
                                  "run: tick.py benchmark-fetch && tick.py benchmark-backfill")
@@ -802,7 +764,7 @@ def cmd_snapshot_commit(args) -> dict:
 
 
 def cmd_desk_seed(args) -> dict:
-    """The one-time cutover seed (plan §16.1). Idempotent: a second run changes nothing."""
+    """The one-time seed. Idempotent: a second run changes nothing."""
     from lib.desk import seed
     cfg, led = _cfg_and_ledger()
     return seed.desk_seed(led, cfg, root=REPO, run_strategy_set=_run_strategy_set,
@@ -839,8 +801,8 @@ def cmd_prune(_args) -> dict:
     }
 
 
-# A close is final this long after the session ends (plan §6.5): a mark never reads a bar that
-# can still change.
+# A close is final this long after the session ends: a mark never reads a bar that can still
+# change.
 LEARN_CLOSE_SETTLE = timedelta(minutes=30)
 
 
@@ -866,7 +828,7 @@ def _learn_history(ticker: str, start: str) -> dict:
 
 
 def cmd_learn_grade(args, *, history_fn=None, now=None) -> dict:
-    """Grade the journal (plan §6.5). Fetch the closes of every name and benchmark with a due
+    """Grade the journal. Fetch the closes of every name and benchmark with a due
     mark, then let ``lib.desk.learning.grade`` take the marks and resolve each forecast at its
     horizon. A mark waits until its session's close is final. A failed fetch leaves its marks
     for the next run; nothing stands in for a missing close."""
@@ -987,7 +949,7 @@ def main(argv) -> int:
         print(json.dumps({"error": str(e), "cmd": args.cmd}))
         return 1
     print(json.dumps(out, default=str))
-    # desk-seed is an operator step: a failed load must stop the cutover (§15.6 S10).
+    # A failed desk-seed load must fail the command.
     if args.cmd == "desk-seed" and isinstance(out, dict) and out.get("ok") is False:
         return 1
     return 0

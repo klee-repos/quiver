@@ -1,4 +1,4 @@
-"""The desk agent's and the analyst's tools, scoped by role (plan §5.4).
+"""The desk agent's and the analyst's tools, scoped by role.
 
 Each tool takes typed input and returns compact JSON. Roles: D = the desk agent (chat),
 A = the analyst (worker). The tool server is built per process with closures over one
@@ -9,7 +9,7 @@ No tool approves, executes, places or cancels an order by itself. ``approve_card
 card and an owner message of the turn; the bridge's ``TurnState.approver`` then reads the
 owner's own words in Python (``approvals.handle_words``) and decides, as a tap does. No tool
 edits a file, runs a shell command, or changes code. A tool may queue a broker ``snapshot``
-job, which can place nothing. The W3 test parses this file and enforces these rules.
+job, which can place nothing. ``tests/test_desk_tools_static.py`` enforces these rules.
 
 Blocking work (SQLite, EDGAR, yfinance, a page fetch) runs in a worker thread, so a tool
 never blocks the chat bridge's event loop: a button tap is answered while a turn runs.
@@ -54,7 +54,7 @@ DESK_ONLY = ("react", "say", "set_research_status", "start_deep_dive", "bring_up
 ANALYST_ONLY = ("report", "record_verdict", "record_forecast")
 SHARED_WRITE = ("load_company", "fetch_document", "record_finding", "add_note", "log_news_event",
                 "withdraw_proposal", "propose_trade", "propose_change")
-# The reflect job (plan §6.5) reads the journal and the research, files one report and
+# The reflect job reads the journal and the research, files one report and
 # changes the lessons. It cannot propose, record a finding or load a company.
 REFLECT_TOOLS = ("get_learning", "get_track_record", "get_company", "get_events", "get_proposals",
                  "search_research", "get_document", "report", "curate_lessons")
@@ -498,8 +498,8 @@ def t_get_proposals(ctx: ToolContext, args: dict) -> dict:
 
 
 def _desk_decision(row: dict) -> bool:
-    """A ``decisions`` row of a desk trade. The ledger also holds the old bot's calls (June to
-    October 2026); they are not the desk's record."""
+    """A ``decisions`` row of a desk trade. The ledger also holds older non-desk calls; they
+    are not the desk's record."""
     return "proposal_id" in str(row.get("proof_json") or "")
 
 
@@ -624,10 +624,8 @@ def check_labels(text: str) -> None:
 
 
 def check_say(turn, text: str) -> None:
-    """The ``say`` rules (§4.4 step 1, §4.2 step 3): one message per turn, at most
-    ``SAY_LIMIT`` characters, no report-style label, and a reaction on every owner message of
-    the turn first. One short message, then the owner answers (owner, 2026-11-09: "present
-    me one at a time ... do not send it in one wall")."""
+    """The ``say`` rules: one message per turn, at most ``SAY_LIMIT`` characters, no
+    report-style label, and a reaction on every owner message of the turn first."""
     if not str(text or "").strip():
         raise ToolError("say needs text")
     if turn.said:
@@ -1133,7 +1131,7 @@ def _held(ctx: ToolContext, entry: tuple) -> bool:
 
 
 def _sizing_args(args: dict) -> tuple:
-    """``(orders, fund_from, every ticker named)`` of a trade request (§10.6)."""
+    """``(orders, fund_from, every ticker named)`` of a trade request."""
     orders = args.get("orders")
     if orders is not None and (not isinstance(orders, list) or not all(isinstance(o, dict) for o in orders)):
         raise ToolError("orders is a list of {ticker, buy_dollars | sell_dollars | sell_fraction | target_weight | "
@@ -1157,7 +1155,7 @@ def _trade_out(built: dict) -> dict:
 
 
 def t_plan_trade(ctx: ToolContext, args: dict) -> dict:
-    """Work out an owner trade with Python's numbers and send nothing (§10.6)."""
+    """Work out an owner trade with Python's numbers and send nothing."""
     origin = args.get("origin") or {}
     if not isinstance(origin, dict) or "owner_message_id" not in origin:
         raise ToolError('origin must be {"owner_message_id": n}: plan_trade works out a trade the owner asks for')
@@ -1228,7 +1226,7 @@ def t_propose_trade(ctx: ToolContext, args: dict) -> dict:
 
 
 def _held_note() -> str:
-    """The tool note when the market cannot take an order now (plan §10.5 check 4)."""
+    """The tool note when the market cannot take an order now."""
     held = market.held_send_et()
     if held is None:
         return ""
@@ -1237,7 +1235,7 @@ def _held_note() -> str:
 
 
 def _owner_follow_up(ctx: ToolContext, pid: int) -> dict:
-    """Build and send the trade that follows a change the owner made in chat (§10.6)."""
+    """Build and send the trade that follows a change the owner made in chat."""
     with ctx.conn() as c:
         prop = proposals.get_proposal(c, pid)
     yf = proposals.prefetch_prices(ctx.led, proposals.change_tickers(store.loads(prop.get("payload_json"), {})),

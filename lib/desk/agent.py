@@ -1,4 +1,4 @@
-"""Claude Agent SDK options for the desk agent, the analyst and the small jobs (plan §5).
+"""Claude Agent SDK options for the desk agent, the analyst and the small jobs.
 
 Four roles:
   * desk agent (``quiver-chat``): Sonnet 5.5, a resident session, the D tools.
@@ -178,7 +178,7 @@ def _base_env() -> dict:
 
 def role_options(runtime: Runtime, *, role: str, server, tool_names: list, system_prompt: str,
                  model: str, max_turns: int, resume: Optional[str] = None, builtins=guard.BUILTINS):
-    """``ClaudeAgentOptions`` for the desk agent, the analyst or the reflect job (§5.2).
+    """``ClaudeAgentOptions`` for the desk agent, the analyst or the reflect job.
     ``builtins`` are the Claude Code tools the role gets; the reflect job gets none."""
     from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
     allowed = frozenset([f"mcp__desk__{n}" for n in tool_names] + list(builtins))
@@ -236,7 +236,7 @@ def analyst_options(runtime: Runtime, secrets: Secrets, job_state: JobState, *, 
 
 
 def reflect_options(runtime: Runtime, secrets: Secrets, job_state: JobState, *, ctx=None):
-    """The reflect job (plan §6.5): the analyst model with the reflect tools and
+    """The reflect job: the analyst model with the reflect tools and
     ``prompts/reflector.md``."""
     from lib.desk import tools
     from lib.prompts import load_prompt

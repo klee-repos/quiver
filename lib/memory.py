@@ -3,14 +3,12 @@
 ``exec-commit`` writes one ``decisions`` row per placed leg; ``tick.py reflect`` scores
 them into ``outcomes``. ``get_track_record`` reads this scorecard.
 
-Two outcome signals, per the design:
-- **directional** — did price move the way the call implied (decision_price -> a
-  later price). Always computable, even for Hold/skip/dry-run days.
-- **actual** — realized/unrealized P&L at the POSITION level (from the broker's
-  cost basis); present only once we've really traded. Surfaced as a P&L line.
+Two outcome signals:
+- **directional**: did price move the way the call implied. Always computable.
+- **actual**: P&L at the POSITION level (from the broker's cost basis), only once traded.
 
-``build_scorecard`` is a PURE function over already-fetched rows (unit-tested);
-``scorecard`` is the thin ledger-reading wrapper the desk tool calls.
+``build_scorecard`` is PURE over already-fetched rows; ``scorecard`` is the ledger-reading
+wrapper the desk tool calls.
 """
 
 from __future__ import annotations
@@ -45,7 +43,7 @@ def is_hit(signal: Optional[str], ret: Optional[float]) -> Optional[bool]:
 
 
 def plan_adherence(row: dict, price_now: Optional[float]) -> str:
-    """Coarse plan-adherence grade for a resolved decision (F7/P7): did price reach the
+    """Coarse plan-adherence grade for a resolved decision: did price reach the
     recorded TARGET or breach the recorded STOP since the decision? A desk decision has no
     stop or target, so it grades ``na``; older rows keep their grade.
 
@@ -79,19 +77,15 @@ def _fmt_pct(x: Optional[float]) -> str:
 
 
 def _is_skip(row: dict) -> bool:
-    """A decision that put NO capital at risk (Underweight/Sell with no position, or
-    any explicit skip). Grading these directionally poisons the hit-rate: an
-    Underweight-skip into a +9% move is recorded as a 'miss' on a trade we never made.
-    They stay in the recent-decisions list for context but never count toward skill.
-    """
+    """A decision that put NO capital at risk (Underweight/Sell with no position, or any
+    explicit skip). Listed for context but never counted toward skill: grading it poisons
+    the hit-rate."""
     return (row.get("intent") or "").strip().lower() == "skip"
 
 
 def score_return(row: dict) -> Optional[float]:
-    """The return we LEARN from: excess-vs-benchmark (alpha) when present — the bot's
-    SKILL — else the absolute directional return (which is mostly market beta). In a
-    bull tape every long 'hits' on absolute return, so alpha is what makes the loop
-    measure the decision, not the market."""
+    """The return the scorecard grades: alpha (excess over the benchmark) when present,
+    else the absolute directional return."""
     a = row.get("alpha")
     return a if a is not None else row.get("directional_return")
 
@@ -99,15 +93,12 @@ def score_return(row: dict) -> Optional[float]:
 def build_scorecard(ticker: str, rows: List[dict], recent: int = 6) -> str:
     """Render a compact memory scorecard from decision+outcome rows (newest first).
 
-    PURE: takes already-fetched dicts (as from Ledger.decisions_with_outcomes),
-    returns a string (empty when there's no history). Each row may carry
-    directional_return / alpha / intent / holding_days / realized_pnl / signal /
-    basis / rationale.
+    PURE: takes already-fetched dicts (as from Ledger.decisions_with_outcomes), returns a
+    string (empty when there's no history). Each row may carry directional_return / alpha /
+    intent / holding_days / realized_pnl / signal / basis / rationale.
 
-    Two corrections vs. a naive hit-rate (both ground the learning loop in truth):
-      * SKIP decisions (no capital at risk) are excluded from the graded set.
-      * grading + avg use ``score_return`` (alpha-when-present), so a bull-tape long
-        is not an automatic 'hit' — the loop measures skill, not beta.
+    SKIP decisions are excluded from the graded set; grading and averages use
+    ``score_return``.
     """
     if not rows:
         return ""
@@ -119,11 +110,8 @@ def build_scorecard(ticker: str, rows: List[dict], recent: int = 6) -> str:
     n_hit = sum(1 for g in gradeable if g[2])
     scores = [sr for (_r, sr) in resolved]
     avg_dir = (sum(scores) / len(scores)) if scores else None
-    # Realized P&L is a NAME-level figure the orchestrator copies onto EVERY pending
-    # decision for the ticker when the position closes. With always-on multi-tranche
-    # buys a single close lands on several decision rows with the IDENTICAL value, so a
-    # naive sum double/triple-counts it. Dedup distinct close values (set) — one close
-    # collapses to one figure, while genuinely-distinct closes still sum.
+    # Realized P&L is a NAME-level figure copied onto every pending decision for the ticker
+    # when the position closes, so sum only the distinct values.
     realized_vals = {r["realized_pnl"] for r in rows if r.get("realized_pnl") is not None}
     realized_sum = sum(realized_vals) if realized_vals else None
     metric_basis = "excess-vs-benchmark" if any(r.get("alpha") is not None for (r, _sr) in resolved) else "absolute"

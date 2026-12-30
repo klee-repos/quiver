@@ -1,4 +1,4 @@
-"""The tap: ``lib/desk/approvals.handle_tap`` (plan §10.5, test table ``test_desk_approvals.py``).
+"""The tap: ``lib/desk/approvals.handle_tap``.
 
 Each case uses its own temp root. The ledger is a copy of one seeded template that the real
 ``desk-seed`` made. A ``build_trade`` card goes out through a recording fake transport, and
@@ -38,7 +38,8 @@ SEED_AT = "2026-08-03T14:00:00Z"
 
 class FakeTG:
     """A recording transport ``(method, params) -> dict``. The answers use only the Bot API's
-    documented minimal shapes (the ``tg`` capture is pending)."""
+    documented minimal shapes.
+    """
 
     def __init__(self, start: int = 900):
         self.calls = []
@@ -462,7 +463,7 @@ def case_gate():
             fc.unpin()
 
 
-# --- held (§10.5 check 4) -----------------------------------------------------------
+# --- held ---------------------------------------------------------------------------
 
 def _held_case(label, *, snap, build_at, tap_at, send_at, expires_at, answer, button, why=None):
     """An Approve tap while the market cannot take the order: approved, one held job, no
@@ -567,7 +568,7 @@ def case_held():
         fc.unpin()
         cm.__exit__(None, None, None)
 
-    # After the close (the live case of 2026-11-04): held to 9:40 AM ET of the next session.
+    # After the close: held to 9:40 AM ET of the next session.
     cm, root, p, fc = _held_case("after the close", snap="2026-08-05T20:40:00Z", build_at="2026-08-05T20:44:00Z",
                                  tap_at="2026-08-05T20:46:00Z", send_at="2026-08-06T13:40:00Z",
                                  expires_at="2026-08-06T20:00:00Z",
@@ -713,7 +714,8 @@ def case_txn():
                 r.eq(f"{tag}: a later tap approves", ok.get("answer"), "Approved")
             finally:
                 fc.unpin()
-    # A change: Confirm applies it and sets applied in the same transaction. Check 4 is for trades.
+    # A change: Confirm applies it and sets applied in the same transaction. The KILL and halt
+    # gate is for trades only.
     with fresh_root() as root:
         fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
         try:
@@ -942,7 +944,7 @@ def case_only_caller():
     r.eq("only_caller: the scan finds every import form", found, [True] * len(forms))
 
 
-# --- words: a decision typed in the chat (owner, 2026-11-09) ---------------------------
+# --- words: a decision typed in the chat --------------------------------------------
 
 def _owner_says(root, text, mid, when="2026-08-05T14:01:00Z"):
     with root.led().connect() as conn:
@@ -1075,7 +1077,7 @@ def case_words():
         got = approvals.words_intent(text)
         r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
 
-    # The live ask: "If I say 'yes, approve,' it's approved." The same claim as a tap.
+    # A typed "yes, approve" is the same claim as a tap.
     with fresh_root() as root:
         fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
         try:

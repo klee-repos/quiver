@@ -101,9 +101,7 @@ def cmd_attribution(args, *, led=None, cfg_path=None) -> dict:
     # ---- PRIMARY: bottom-up book beta (n in the hundreds per name) ----------
     led = led or Ledger(_ledger_db())
     weights = {}
-    # Same source-of-truth order as _analysis_universe: the ledger's seeded goal
-    # book first (it reflects any continual-learning universe change), else the
-    # committed strategy.yaml book, else nothing.
+    # The ledger's seeded goal book first, else the strategy.yaml book, else nothing.
     book_source = None
     try:
         goal = led.get_active_goal()
@@ -203,13 +201,7 @@ def cmd_attribution(args, *, led=None, cfg_path=None) -> dict:
 
 
 def _interpretation(out: dict) -> str:
-    """Describe THIS payload, not a generic one.
-
-    Built from the realized numbers because a hardcoded string drifts: the first
-    version claimed the bottom-up estimate ran "at several hundred observations per
-    name" (SPCX has 28) and that "no standard error or t-statistic is reported"
-    (both are, the moment residual df clears the floor).
-    """
+    """Describe THIS payload, built from the realized numbers so the text can't drift."""
     parts = [
         "Bottom-up is the PRIMARY estimate: the book's weights times each name's own "
         "beta. It is the ex-ante designed exposure of the static book and does not "
@@ -256,11 +248,7 @@ def _interpretation(out: dict) -> str:
 
 
 def _capture_window_map(led) -> dict:
-    """{trade_date: captured within 09:30-10:30 ET on a real session}.
-
-    Two of the live rows fail this: one is stamped on a Saturday and one 5.3 hours
-    after the close, so the series is otherwise a mixture of measurement equations.
-    """
+    """{trade_date: captured within 09:30-10:30 ET on a real session}."""
     ok = {}
     try:
         rows = led.baseline_capture_times()
@@ -299,12 +287,8 @@ def _xnys_sessions(start: str, end: str) -> list:
 
 
 def _session_set(dates) -> set:
-    """Sessions spanning ``dates``, built from ONE calendar construction.
-
-    Building the calendar per date pair is quadratic-ish in wall time -- a 260-point
-    curve meant 259 separate schedule() builds and blew a 180s test timeout. The
-    whole range is fetched once and every lookup is a set/index hit.
-    """
+    """Sessions spanning ``dates``, from ONE calendar build: a build per date pair is far too
+    slow."""
     ds = sorted(d for d in dates if d)
     if not ds:
         return set()

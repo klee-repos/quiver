@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""``deploy/runner/run_worker.py``: the job queue of the analyst and the news classifier
-(plan §9.2, §18.4 table).
+"""``deploy/runner/run_worker.py``: the job queue of the analyst and the news classifier.
 
-The ``job_runner`` seam replaces the Claude CLI. A scripted runner plays the model: it
-calls the real tool functions through ``lib.desk.tools.call`` with a real ``ToolContext``
-(role ``analyst``). The outbox records each message through a fake Telegram transport.
-No test starts the Claude CLI and no test sends to the network.
-
-Events come from the real producers: ``events.sweep`` finds the ANET Q2 10-Q (the seed read
-the submissions with that entry dropped), and ``levels.check_levels`` fires price levels.
+The ``job_runner`` seam replaces the Claude CLI: a scripted runner calls the real tools through
+``lib.desk.tools.call`` as role ``analyst``. The outbox records each message through a fake
+Telegram transport. No test starts the CLI or sends to the network. Events come from
+``events.sweep`` and ``levels.check_levels``.
 """
 
 from __future__ import annotations
@@ -553,7 +549,7 @@ def case_review(r: Results):
 
 
 def case_agenda(r: Results):
-    """Each analyst job ends as one agenda item; the worker sends nothing (plan §4.8)."""
+    """Each analyst job ends as one agenda item; the worker sends nothing."""
     def body(h: Harness):
         with h.led.connect() as c:
             c.execute("UPDATE jobs SET status='done' WHERE kind='deep_dive'")   # the seed's two deep-dives
@@ -622,9 +618,7 @@ def case_agenda(r: Results):
 
 
 def case_results(r: Results):
-    """2026-11-03: the ANET results read (an 8-K item 2.02, strengthened) was filed fyi and never came
-    up. A holding's results come up first; its 10-Q with an unchanged thesis stays fyi; a read the
-    desk promised (promise_read) comes up first even when nothing changed."""
+    """A holding's results and a promised read come up first; its 10-Q with an unchanged thesis stays fyi."""
     def body(h: Harness):
         quiet = h.worker(Script(h, lambda *a: None))
         quiet.drain()

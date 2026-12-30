@@ -1,4 +1,4 @@
-"""Safe URL fetch and web or news document storage (plan §7.9).
+"""Safe URL fetch and web or news document storage.
 
 ``fetch_url`` gets one page from the open internet for the desk. It refuses a URL that is
 not ``http`` or ``https``. It resolves the host and refuses the fetch when any answer is
@@ -12,7 +12,7 @@ request. It follows at most 3 redirects and checks each one again. It stops at 5
 ``store_fetched`` stores the page as a ``web`` or ``news`` document. The same text gives
 the same id. A ``news`` fetch links the ``news_items`` row of that URL to the document.
 
-Seams (plan §18.2): ``resolver(host) -> [ip]``, ``connector(ip, port, host, method, path,
+Seams: ``resolver(host) -> [ip]``, ``connector(ip, port, host, method, path,
 headers, timeout) -> (status, headers, body)`` and ``clock() -> float`` (monotonic seconds).
 """
 
@@ -201,8 +201,8 @@ def _html_title(html: str) -> str:
 
 
 def html_text(html: str) -> str:
-    """HTML to text with the §7.4 converter (``lib.desk.sections.html_to_text``). When
-    that module is not there, a plain BeautifulSoup ``get_text`` with the scripts removed."""
+    """HTML to text with ``lib.desk.sections.html_to_text``. When that module is not there,
+    a plain BeautifulSoup ``get_text`` with the scripts removed."""
     try:
         from lib.desk.sections import html_to_text
     except ImportError:

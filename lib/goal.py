@@ -1,11 +1,9 @@
 """Pure 15%-goal glidepath + progress-vs-benchmark math.
 
-Proof-bearing and divide-by-zero-safe (lib.risk discipline): bad inputs
-(start_equity<=0, horizon<=0, unparseable dates) return None rather than raising
-or dividing by zero. The glidepath is LINEAR to +target% over the horizon.
+Divide-by-zero-safe: bad inputs (start_equity<=0, horizon<=0, unparseable dates) return None
+rather than raising. The glidepath is LINEAR to +target% over the horizon.
 
-The numeric fields here feed the close brief (the deposit-adjusted return toward the
-goal) and the goal_tracking ledger. Nothing here sizes an order.
+The numbers feed the close brief and the goal_tracking ledger. Nothing here sizes an order.
 """
 
 from __future__ import annotations
@@ -55,7 +53,7 @@ def glidepath_target_value(
 
 
 def coarse_regime(ahead_behind_pct: Optional[float]) -> str:
-    """The wall-safe coarse label for the analysis path (decision D2).
+    """The wall-safe coarse label for the analysis path.
 
     Returns AHEAD / ON-TRACK / BEHIND from the signed ahead/behind equity-% gap,
     with a dead-band so small noise reads as ON-TRACK. None -> ON-TRACK (neutral).
@@ -82,17 +80,15 @@ def time_weighted_return_pct(
         r_i = (E_i - flow_in_interval_i) / E_{i-1} ;  TWR = prod(1 + r_i) - 1
 
     (end-of-period flow convention; a flow lands in interval ``(prev_date, cur_date]``). With
-    NO flows this short-circuits to the exact legacy simple return
-    ``(E_last/start_equity - 1)*100`` — byte-identical, no float drift. Returns None on bad
-    input (start_equity<=0, empty points, None equity, or a non-positive interval-start equity),
-    matching the module's divide-by-zero-safe discipline.
+    no flows it returns ``(E_last/start_equity - 1)*100`` exactly. Returns None on bad input
+    (start_equity<=0, empty points, None equity, or a non-positive interval-start equity).
     """
     if start_equity is None or start_equity <= 0 or not points:
         return None
     current = points[-1][1]
     if current is None:
         return None
-    if not flows:  # nothing external to strip -> exact legacy return (guards against drift)
+    if not flows:  # nothing external to strip: the exact simple return (no float drift)
         return (current / start_equity - 1.0) * 100.0
     # Anchor the chain at start_equity, then walk each baseline; ISO-date strings compare
     # chronologically, so interval bucketing works even when a flow's date is not a baseline day.
@@ -120,9 +116,9 @@ def goal_progress(
     glidepath), benchmark_value, benchmark_return_pct, alpha_vs_benchmark_pct, regime.
 
     ``cumulative_return_pct``: pass the deposit-adjusted (time-weighted) return when the
-    caller has the equity curve + external flows (see ``compute_from_ledger``); leave None
-    to use the legacy simple return ``(current_equity/start_equity - 1)*100`` (byte-identical
-    for existing scalar callers). ``ahead_behind_pct`` and ``alpha`` inherit the adjustment.
+    caller has the equity curve + external flows (see ``compute_from_ledger``); None uses the
+    simple return ``(current_equity/start_equity - 1)*100``. ``ahead_behind_pct`` and
+    ``alpha`` inherit the adjustment.
     """
     if start_equity <= 0 or current_equity is None:
         return None
@@ -130,16 +126,15 @@ def goal_progress(
     target_value = glidepath_target_value(start_equity, target_return_pct, horizon_months, elapsed)
     if elapsed is None or target_value is None:
         return None
-    # Deposits/withdrawals are external capital, not gains: use the supplied deposit-adjusted
-    # return when given, else the legacy simple return.
+    # Deposits/withdrawals are not gains: use the supplied deposit-adjusted return when
+    # given, else the simple return.
     if cumulative_return_pct is None:
         cumulative_return_pct = (current_equity / start_equity - 1.0) * 100.0
-    # ahead/behind = the RETURN gap to the glidepath (return-space, so it inherits the deposit
-    # adjustment). Algebraically identical to the old (current_equity - target_value)/start_equity
-    # *100 when cumulative_return_pct is the simple return (verified byte-identical over a grid).
+    # ahead/behind = the RETURN gap to the glidepath (return space, so it inherits the
+    # deposit adjustment).
     glidepath_return_pct = (target_value / start_equity - 1.0) * 100.0
     ahead_behind_pct = cumulative_return_pct - glidepath_return_pct
-    # Linear daily-prorated cash benchmark (decision D12: a constant, no market read).
+    # Linear daily-prorated cash benchmark: a constant, no market read.
     bench_value = start_equity * (1.0 + (benchmark_annual_pct / 100.0) * (elapsed / 365.25))
     bench_return_pct = (bench_value / start_equity - 1.0) * 100.0
     return {
@@ -315,11 +310,9 @@ def suggest_flows_from_ledger(led, goal_row: Optional[dict], *,
 def compute_from_ledger(led, goal_row: Optional[dict]) -> Optional[dict]:
     """Thin read-only wrapper: baseline equity curve + external flows + the active goal.
 
-    Duck-typed on `led` (anything with baseline_equity_series() and cash_flows()) so goal.py
-    need not import lib.ledger. Read-only: it reads the equity curve + recorded external cash
-    flows + the goal, never trading limits or the broker. Deposit-adjusts the return so
-    external capital isn't miscounted as gain; with no flows recorded it is byte-identical to
-    the legacy simple return. None when there's no goal or no equity history.
+    Duck-typed on `led` (baseline_equity_series() and cash_flows()) so goal.py need not import
+    lib.ledger. It reads no trading limits and no broker data. The return is deposit-adjusted.
+    None when there's no goal or no equity history.
     """
     if not goal_row:
         return None
@@ -334,9 +327,8 @@ def compute_from_ledger(led, goal_row: Optional[dict]) -> Optional[dict]:
     if target_return_pct is None or horizon_months is None or not start_date:
         return None
     start_date = str(start_date)
-    # Deposit-adjust the return with recorded external flows (best-effort; cash_flows() is
-    # duck-typed like baseline_equity_series). Windowed via _goal_window (shared with
-    # suggest_flows_from_ledger so the >=/> boundary rule can never drift between them).
+    # Deposit-adjust with recorded external flows (best-effort). Windowed via _goal_window,
+    # shared with suggest_flows_from_ledger so the >=/> boundary rule can't drift.
     flows_raw = led.cash_flows() if hasattr(led, "cash_flows") else []
     points, flows = _goal_window(series, flows_raw, start_date)
     if start_equity is None:

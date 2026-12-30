@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The broker hook ``deploy/runner/broker_guard.py`` (plan §11.3, §13.2, §18 test table).
+"""The broker hook ``deploy/runner/broker_guard.py``.
 
 A placeable leg comes from the real path: ``seed_desk`` + ``snapshot`` + ``proposals.build_trade``
 + ``approvals.handle_tap`` (Approve) + ``execution.exec_prepare`` + a running ``broker_jobs`` row
@@ -220,7 +220,7 @@ def run_sub(payload, *, root_path, cwd=None, argv=(), env_extra=None):
 
 
 def is_deny_output(code, out, err=None) -> bool:
-    """The deny contract: exit 2 and the PreToolUse deny JSON of today's order_guard.py."""
+    """The deny contract: exit 2 and the PreToolUse deny JSON."""
     try:
         o = json.loads(out.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -251,7 +251,7 @@ def case_reads(root, clock):
     r.eq("reads: rh_tools holds the 91 Robinhood tool names", len(names), 91)
     r.ok("reads: the 8 read tools are real Robinhood tools", set(READS) <= set(names), sorted(set(READS) - set(names)))
     allowed = [n for n in names if n != "place_equity_order" and broker_guard.evaluate(RH + n, {}, env={})[0]]
-    # 2026-11-09: the desk may read every Robinhood read tool through a query job (brokerq.READS).
+    # The desk may read every Robinhood read tool through a query job (brokerq.READS).
     want = sorted((set(READS) | set(brokerq.READS)) & set(names))
     r.eq("reads: exactly the runbook reads and the desk's read list pass", sorted(allowed), want)
     r.eq("reads: every name of the desk's read list is a real Robinhood tool", sorted(set(brokerq.READS) - set(names)), [])
@@ -718,7 +718,7 @@ def case_fail_closed(root, clock):
     r.ok("fail_closed: Read -> deny", is_deny_output(code, out, err), (code, out, err))
     code, out, err = run_sub({}, root_path=root.path)
     r.ok("fail_closed: an empty payload -> deny", is_deny_output(code, out, err), (code, out, err))
-    # The 10-second SQLite busy timeout (§11.3), so the guard answers before the 30 s hook timeout.
+    # The 10-second SQLite busy timeout, so the guard answers before the 30 s hook timeout.
     root.led()  # a fresh ledger file in this root
     conn = broker_guard._connect()
     try:
@@ -733,7 +733,7 @@ def case_fail_closed(root, clock):
     r.ok("fail_closed: the run_broker self-test payload -> exit 2", code == 2, (code, out, err))
 
 
-# --- query jobs: no-money actions and cancels (2026-11-09) ------------------------------
+# --- query jobs: no-money actions and cancels --------------------------------------
 
 def _query_job(led, payload, requested_by="desk", status="running"):
     with led.connect() as c:
@@ -824,7 +824,7 @@ def case_cancel_card(root, clock):
 
 
 def case_styled_place(root, clock):
-    """A limit buy the owner asked for (2026-11-09): whole shares, the owner's price, GTC."""
+    """An owner limit buy: whole shares, the owner's price, GTC."""
     sh = SHAPES["buy"]
     seed_desk(root, load=False)
     snapshot(root, at=store.iso(clock.now - timedelta(minutes=1)), positions=sh["positions"],

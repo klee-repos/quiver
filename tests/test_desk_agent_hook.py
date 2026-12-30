@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""The desk agent's and the analyst's SDK options and PreToolUse hook (plan §5.1, §5.2, §13.4,
-§13.5; ``lib/desk/agent.py`` and ``lib/desk/guard.py``).
+"""The desk agent's and the analyst's SDK options and PreToolUse hook (``lib/desk/agent.py``
+and ``lib/desk/guard.py``).
 
-The hook under test is the one inside the built ``ClaudeAgentOptions`` (``options.hooks``), so a
-case tests what the SDK gets. No case starts a CLI: the options are built, and the SDK's own
-command builder (``SubprocessCLITransport._build_command``) shows the CLI flags. The scrub runs
-in a SUBPROCESS, because it deletes keys from the process environment.
+The hook under test is the one inside the built ``ClaudeAgentOptions``, so a case tests what
+the SDK gets. No case starts a CLI: the SDK's own command builder shows the CLI flags. The
+scrub runs in a subprocess, because it deletes keys from the process environment.
 """
 
 from __future__ import annotations
@@ -33,7 +32,7 @@ ALLOWLIST = {"PATH", "HOME", "LANG", "LC_ALL", "TZ", "XDG_CACHE_HOME", "CLAUDE_C
              "ANTHROPIC_API_KEY"}
 BUILTINS = ["Read", "Grep", "Glob", "WebSearch"]
 
-# §5.4, written out from the plan tables (the spec, not the code).
+# The tool sets, written out by hand: the spec, not read from the code.
 READ = ["portfolio_view", "refresh_portfolio", "get_quotes", "get_book", "list_companies", "get_company",
         "search_research", "list_filings", "get_filing_sections", "get_document", "get_financials", "get_metrics",
         "run_valuation", "price_ladder", "get_technicals", "get_transcript", "get_etf_lookthrough",
@@ -46,12 +45,12 @@ D_WRITE = ["react", "say", "load_company", "fetch_document", "record_finding", "
            "add_rule", "retire_rule", "retire_lesson", "plan_trade", "approve_card", "broker_read"]
 A_WRITE = ["report", "load_company", "fetch_document", "record_finding", "add_note", "log_news_event",
            "record_verdict", "record_forecast", "withdraw_proposal", "propose_trade", "propose_change"]
-# The reflect job (§6.5): a read subset, the report, and the lesson curator. No card, no write to research.
+# The reflect job: a read subset, the report, and the lesson curator. No card, no write to research.
 R_TOOLS = ["get_learning", "get_track_record", "get_company", "get_events", "get_proposals", "search_research",
            "get_document", "report", "curate_lessons"]
 D_TOOLS = READ + D_WRITE
 A_TOOLS = READ + A_WRITE
-# The secret paths of today's tests/test_chat_guard.py (at 889a2ad), as (tool, input).
+# Secret paths, as (tool, input).
 CHAT_GUARD_SECRETS = [
     ("Read", {"file_path": ".env"}), ("Read", {"file_path": "/etc/quiver/quiver.env"}),
     ("Read", {"file_path": "state/claude-config/credentials.json"}), ("Grep", {"pattern": "x", "path": "../.env"}),
@@ -173,7 +172,7 @@ def case_roles(root, clock):
          sorted([f"mcp__desk__{t}" for t in D_TOOLS] + BUILTINS))
     r.eq("roles: analyst allowed_tools = the A tools + the 4 built-ins", sorted(a_opts.allowed_tools),
          sorted([f"mcp__desk__{t}" for t in A_TOOLS] + BUILTINS))
-    # The reflect job (§6.5): its tools pass; every card, research write and chat tool is denied.
+    # The reflect job: its tools pass; every card, research write and chat tool is denied.
     rjs = agent.JobState(role="reflect", kind="reflect")
     r_opts = agent.reflect_options(rt, make_secrets(), rjs, ctx=build_ctx(root, rt, "reflect", job=rjs))
     rh = hook_of(r_opts)
@@ -364,7 +363,7 @@ def case_options(root, clock):
          (REPO / "prompts" / "analyst.md").read_text(encoding="utf-8"))
     r.ok("options: analyst setting_sources=[], strict MCP, the 4 built-ins, same env",
          a.setting_sources == [] and a.strict_mcp_config is True and a.tools == BUILTINS and a.env == env_want, a.env)
-    # §5.1 defaults when no model variable is set.
+    # Defaults when no model variable is set.
     d = make_runtime(root)
     r.eq("options: §5.1 default models", (d.desk_model, d.analyst_model, d.classifier_model, d.broker_model),
          ("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"))

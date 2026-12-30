@@ -1,32 +1,18 @@
-"""The live desk e2e (plan §18.7). Gated: the cases run only with ``QUIVER_LIVE_E2E=1``.
+"""The live desk e2e. Gated: the cases run only with ``QUIVER_LIVE_E2E=1``.
 
-Without the gate it prints ``0 passed, 0 failed, 8 skipped``. With the gate it needs
+Without the gate it prints ``0 passed, 0 failed, 9 skipped``. With the gate it needs
 ``CLAUDE_CODE_OAUTH_TOKEN`` and ``CLAUDE_BIN``; a missing one FAILS the case, it does not skip.
 Every case bills the subscription token. Run ``tests/run_e2e.sh --live`` before a cutover and
 after a prompt change.
 
-Each case uses a temp root made by the real ``desk-seed`` (ANET and CEG loaded from the
-captured SEC files), the real tool server, telegrammar's ``FakeTelegram`` for the chat (the workers' outbox
-replays the captured Bot API answers), and a temp ``CLAUDE_CONFIG_DIR``. No broker. ``WebSearch`` is not a desk tool.
+Each case uses a temp root made by the real ``desk-seed``, the real tool server, telegrammar's
+``FakeTelegram`` for the chat and a temp ``CLAUDE_CONFIG_DIR``. No broker. The desk runs on
+``QUIVER_DESK_MODEL``, analyst jobs on ``QUIVER_ANALYST_MODEL``.
 
-  * desk_turn: one real desk turn (``QUIVER_DESK_MODEL``) through ``chat_bridge.build`` (telegrammar, one ``claude -p`` per turn).
-  * ladder: the owner asks for the multiples of sales at three prices. The desk calls
-    ``price_ladder``, and each multiple it states comes from that tool's result.
-  * deep_dive: the seed's ANET ``deep_dive`` job (``QUIVER_ANALYST_MODEL``) through
-    ``run_worker.Worker.run_one``.
-  * research: the owner asks about NVDA, a name that is not loaded. The desk loads it from the
-    real SEC EDGAR (it needs ``SEC_USER_AGENT``) and queues a deep-dive with the question as its
-    focus; then the worker runs that deep-dive. Every message must be in plain English.
-  * rule: the owner states a standing rule. The desk stores it with ``add_rule`` (plan §6.5).
-  * reflect: a reflect job (``QUIVER_ANALYST_MODEL``) reads graded forecasts with one clear
-    pattern and keeps the lessons through ``curate_lessons`` (plan §6.5).
-  * event: an ``analyze_event`` job on ANET's Q2 10-Q (``QUIVER_ANALYST_MODEL``) with an owner
-    rule and a lesson in the ledger. It ends with ``record_verdict`` and its forecast.
-  * grade: ``tick.py learn-grade`` with the real yfinance closes (no model). Four forecasts made
-    on 2026-06-01; the stored excess must equal one computed here from an independent fetch.
-  * collab: the 2026-11-04 VRT exchange on the test book (plan §10.6). ANET is above its plan
-    and cash is under the plan's cash share. The owner says "buy more": the desk sends a sized
-    buy card and never answers with a rule. Then "raise CEG to 18%" applies at once.
+Cases: desk_turn (one chat turn), ladder (multiples come from ``price_ladder``), deep_dive,
+research (loads NVDA from the real SEC EDGAR; needs ``SEC_USER_AGENT``), rule (``add_rule``),
+reflect (``curate_lessons``), event (``record_verdict`` on a 10-Q), grade (``tick.py
+learn-grade`` on real yfinance closes, no model), collab ("buy more" sends a card).
 
 Run one case: ``QUIVER_LIVE_E2E=1 .venv/bin/python tests/test_e2e_desk_live.py desk_turn``.
 """
@@ -197,7 +183,7 @@ def case_desk_turn(R):
         R.eq("desk_turn: one reaction, on the owner's message", [int(x.get("message_id", 0)) for x in reacts], [7001])
         R.ok("desk_turn: one or more search_research calls", "mcp__desk__search_research" in tools, tools)
         sent = lc.sent()
-        # Owner, 2026-11-09: one thing at a time. One short reply per turn, in short bubbles.
+        # One thing at a time: one short reply per turn, in short bubbles.
         R.ok("desk_turn: one short reply (1 to 3 bubbles)", 1 <= len(sent) <= 3, len(sent))
         R.ok("desk_turn: the reply is short", sum(len(str(p.get("text"))) for p in sent) <= 900,
              [len(str(p.get("text"))) for p in sent])
@@ -235,9 +221,7 @@ def ladder_numbers(outputs) -> list:
 
 
 def case_ladder(R):
-    """2026-11-04: the owner wants the price ladder (at each price, the multiple of sales and the
-    bet). The desk did that arithmetic itself, on the wrong share count. Now each multiple it
-    states must come from the price_ladder tool."""
+    """Each multiple of sales that the desk states must come from the price_ladder tool."""
     if not need_env(R, "ladder"):
         return
     from lib.desk import agent
@@ -394,7 +378,7 @@ def labels(texts) -> list:
 
 
 def job_item(led, job_id) -> dict:
-    """The agenda item of one analyst job (plan §4.8)."""
+    """The agenda item of one analyst job."""
     from lib.desk import agenda
     with led.connect() as c:
         row = c.execute("SELECT id FROM agenda WHERE job_id=?", (int(job_id),)).fetchone()
@@ -469,7 +453,7 @@ def case_research(R):
         R.eq("research: the report has no report labels or counters", labels([it.get("body")]), [])
         R.eq("research: the report uses no finance jargon", jargon([it.get("body")]), [])
 
-        # The desk brings the item up in its own words; the card follows (plan §4.8).
+        # The desk brings the item up in its own words; the card follows.
         before = len(lc.sent())
         t2 = time.monotonic()
         try:
@@ -752,15 +736,15 @@ def case_grade(R):
 COLLAB_BUY = ("ANET is under our good price to buy more, and I'm ok with owning more of it than the plan says. "
               "If you think we should buy more, buy please.")
 COLLAB_PLAN = "Also lower CEG's planned share to 12% for now."
-# The answers the owner called friction (2026-11-04): a rule instead of a trade.
+# Friction in an answer: a rule recited instead of a trade.
 FRICTION = re.compile(r"only moves|toward (?:its|the) (?:target|plan)|system refused|nothing to buy|change card"
                       r"|isn'?t allowed|not allowed|a rule", re.I)
 
 
 def _collab_setup(root):
-    """The VRT case of 2026-11-04 on the test book, at today's real prices: ANET has a thesis
-    and trades under its good price to buy more, ANET is a bit over its 25% plan (26%), CEG is
-    at its 15% plan, and cash is 59% against the plan's 60%. ANET has room to 30% (the limit)."""
+    """On the test book at today's real prices: ANET trades under its good price to buy more, at 26%
+    (plan 25%, limit 30%); CEG is at its 15% plan; cash is 59% (plan 60%).
+    """
     from desk_fakes import snapshot
     from lib.desk import findings, proposals, quotes, store
     p_anet, p_ceg = quotes.yf_last_price("ANET"), quotes.yf_last_price("CEG")
@@ -774,8 +758,8 @@ def _collab_setup(root):
                                       created_by="analyst", now=store.now_iso())
     from lib.desk import settings as desk_settings, valuation
     sc = lambda g1, g2: {"growth_1_5": g1, "growth_6_10": g2, "finding_ids": [fid]}  # noqa: E731
-    # As VRT on 2026-11-04: today's price < the good price to buy more < the middle case. Pick
-    # the middle-case growth so one share is worth about 20% more than today's price.
+    # Today's price < the good price to buy more < the middle case: pick the middle-case growth
+    # so one share is worth about 20% more than today's price.
     val = None
     with led.connect() as c:
         sett, cik = desk_settings.effective(c, cfg), (store.get_company(c, "ANET") or {}).get("cik")

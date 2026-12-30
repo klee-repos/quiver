@@ -1,10 +1,9 @@
-"""test_desk_valuation: §8 metrics, reverse DCF and fair values on the real ``cf_anet`` facts.
+"""test_desk_valuation: metrics, reverse DCF and fair values on the real ``cf_anet`` facts.
 
 Every input comes through the producers: ``xbrl.upsert_companyfacts`` ingests ``cf_anet``,
-the fake yfinance price is $177.20 (the Robinhood market cap $223.49B of 2026-10-26 divided
-by 1,261,224,648 shares), and ``compute_metrics`` builds the row. The findings that back
-the scenarios are real ``10q_q2`` MD&A sentences, stored with ``store.store_document`` and
-``findings.record_finding``.
+the fake yfinance price is $177.20, and ``compute_metrics`` builds the row. The findings that
+back the scenarios are real ``10q_q2`` MD&A sentences, stored with ``store.store_document``
+and ``findings.record_finding``.
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ CENTERS = ("Our “Centers of Data” strategy is a fundamental pivot from legac
 
 
 def pv(fcf0, g, r_, gt, n):
-    """§8.2 written out: sum of FCF0 (1+g)^t / (1+r)^t plus TV / (1+r)^N."""
+    """The DCF written out: sum of FCF0 (1+g)^t / (1+r)^t plus TV / (1+r)^N."""
     total = sum(fcf0 * (1 + g) ** t / (1 + r_) ** t for t in range(1, n + 1))
     tv = fcf0 * (1 + g) ** n * (1 + gt) / (r_ - gt)
     return total + tv / (1 + r_) ** n
@@ -93,7 +92,7 @@ with temp_root() as root:
             got = mm["reverse_dcf_implied_growth"]
             r.ok(f"rdcf_rates: valuation_discount_rate {rate} -> {want}", abs(got - want) <= 1e-6, got)
 
-        # --- rdcf_null (G26) --------------------------------------------------------
+        # --- rdcf_null ----------------------------------------------------------------
         r.eq("rdcf_null: fcf 0 -> negative_fcf", valuation.reverse_dcf(m["ev"], 0, 0.09, 0.03, 10), (None, "negative_fcf"))
         r.eq("rdcf_null: fcf -1 -> negative_fcf", valuation.reverse_dcf(m["ev"], -1, 0.09, 0.03, 10), (None, "negative_fcf"))
         top = pv(m["fcf_ttm"], 1.0, 0.09, 0.03, 10)
@@ -259,10 +258,8 @@ with temp_root() as root:
         r.raises("ladder: no price and no metrics row -> refused",
                  lambda: valuation.price_ladder(c, "ZZZQ", cik=CIK, price=None), ValuationError, "no price")
 
-# --- price ladder: SPCX on 2026-11-04 (no cover-page shares, a share count that grew) ----
-# The desk told the owner ~18.5x / 24.5x / 29x / 41x sales at $91 / $119 / $141 / $196. It
-# divided by the Q3 weighted diluted count (12.475B). The stored market value of 11-04
-# ($1,919,140,079,561.90 at $141.31, one yfinance read) gives 13.581B shares today.
+# --- price ladder: SPCX (no cover-page shares, a share count that grew) ----
+# Shares are the stored market value / stored price, not the weighted diluted count.
 CF_S = fx("cf_spcx")
 CIK_S = xbrl.cik10(CF_S["cik"])
 P_S, MC_S = 141.309997558594, 1_919_140_079_561.8962

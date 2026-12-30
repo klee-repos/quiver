@@ -1,12 +1,12 @@
-"""ETF holdings and look-through (plan §7, §7.7 step 4, §8.4, §9.1 step 4).
+"""ETF holdings and look-through.
 
 Two sources fill ``etf_holdings``. yfinance ``funds_data.top_holdings`` gives the current top
 10 with tickers (source ``yfinance_top``). SEC NPORT-P gives every holding each quarter, 56 to
 60 days late, with names and CUSIPs but no ticker (source ``nport``). The SEC map has no CUSIP,
-so an N-PORT row maps to a ticker by its normalized name (§18.9 G23).
+so an N-PORT row maps to a ticker by its normalized name.
 
 Each holding of 5% or more with a ticker and a CIK becomes a look-through company with
-``status='watch'``. A ``cef`` or ``crypto_etf`` gets no look-through companies (§8.4).
+``status='watch'``. A ``cef`` or ``crypto_etf`` gets no look-through companies.
 
 ``weighted_lookthrough`` is pure: it takes the holdings and the metrics rows as arguments.
 This module reads no trading limit and no broker data.
@@ -27,7 +27,7 @@ NPORT_FORM = "NPORT-P"
 LOOKTHROUGH_PCT = 5.0
 LOW_COVERAGE_PCT = 50.0
 SOURCES = ("yfinance_top", "nport")
-# A fund of these kinds holds no public companies to look through (§8.4).
+# A fund of these kinds holds no public companies to look through.
 NO_LOOKTHROUGH_KINDS = ("cef", "crypto_etf", "cash")
 # Only common equity maps to a company ticker. A preferred stake, a derivative, or a cash
 # vehicle (``STIV``) stays in etf_holdings with no ticker.
@@ -167,7 +167,7 @@ def latest_nport(entries) -> Optional[dict]:
 
 
 def feed_url(series_id: str, form: str = "") -> str:
-    """The EDGAR Atom feed of one fund series. ``form=""`` is the unfiltered feed (§7.7 step 4)."""
+    """The EDGAR Atom feed of one fund series. ``form=""`` is the unfiltered feed."""
     return _FEED.format(series=series_id, form=form)
 
 
@@ -526,7 +526,7 @@ def _metric(m: dict, key: str) -> Optional[float]:
 
 
 def weighted_lookthrough(holdings, metrics_by_ticker, *, expense_ratio=None) -> dict:
-    """The ETF look-through row of §8.4 (pure). Over the holdings that have a metrics row:
+    """The ETF look-through row (pure). Over the holdings that have a metrics row:
     the weight-averaged ``revenue_growth_yoy`` and ``fcf_yield``, and the weighted harmonic
     mean of ``ev_sales`` (positive values only). Each average uses the holdings that have
     that metric. ``coverage_pct`` is the fund weight of the holdings with metrics;

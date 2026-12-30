@@ -1,11 +1,11 @@
-"""The desk's research memory and work queues: schema + shared data access (plan §6).
+"""The desk's research memory and work queues: schema + shared data access.
 
 Every desk table lives in the ledger database, so the nightly backup covers it and a
 proposal can cite a finding by id. ``Ledger.ensure_schema`` calls ``ensure_desk_schema``.
 Every statement is ``IF NOT EXISTS``, so a re-run is safe. No statement drops a table.
 
 Times are UTC ISO-8601 strings (``2026-10-27T18:40:00Z``). CIKs are 10-digit, zero-padded
-strings. Nothing in these tables is ever pruned (§6.4).
+strings. Nothing in these tables is ever pruned.
 
 Helpers take an open ``sqlite3.Connection`` (``Ledger.connect()`` or
 ``Ledger.transaction()``), so a caller can group several writes in one transaction.
@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS theses (
   summary         TEXT NOT NULL,
   drivers_json    TEXT NOT NULL,
   falsifiers_json TEXT NOT NULL,
-  valuation_json  TEXT NOT NULL,      -- method + scenario inputs (§8.3)
+  valuation_json  TEXT NOT NULL,      -- method + scenario inputs
   fair_value_low  REAL, fair_value_base REAL, fair_value_high REAL,
   buy_below       REAL, trim_above REAL,
   evidence_json   TEXT NOT NULL,
@@ -250,7 +250,7 @@ CREATE TABLE IF NOT EXISTS agenda (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agenda_job ON agenda(job_id) WHERE job_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agenda_open ON agenda(status) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS idx_agenda_status ON agenda(status, priority, id);
--- The decision journal (plan §6.5, lib/desk/learning.py). One row is one call, written when
+-- The decision journal (lib/desk/learning.py). One row is one call, written when
 -- the call is made: the chance that the name beats the benchmark over the horizon. Python
 -- grades it from market closes. A model never writes a grade column.
 -- stance: 1 the call favors the name, -1 against it, 0 no side. p_beat: NULL for a card
@@ -278,7 +278,7 @@ CREATE TABLE IF NOT EXISTS forecasts (
 );
 CREATE INDEX IF NOT EXISTS idx_forecasts_ticker ON forecasts(ticker, made_at);
 CREATE INDEX IF NOT EXISTS idx_forecasts_open ON forecasts(resolved_at, start_session);
--- The lessons (plan §6.5): short rules of thumb that the reflect job draws from graded
+-- The lessons: short rules of thumb that the reflect job draws from graded
 -- forecasts. Python checks and merges each change. helpful / harmful count the graded
 -- forecasts that cited the lesson and scored better / worse than a coin flip.
 CREATE TABLE IF NOT EXISTS lessons (
@@ -302,7 +302,7 @@ CREATE TABLE IF NOT EXISTS lesson_log (
   job_id INTEGER,
   at TEXT NOT NULL
 );
--- The owner's standing rules (plan §6.5). Only a desk turn with an owner message adds or
+-- The owner's standing rules. Only a desk turn with an owner message adds or
 -- retires one. Every desk turn and every analyst job sees the active rules.
 CREATE TABLE IF NOT EXISTS owner_rules (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -322,7 +322,7 @@ FTS_TABLES = {
     "chat_messages_fts": ("chat_messages", ("text",)),
 }
 
-# The tables of §6.1 and §6.5 (the 35 a fresh schema creates; FTS shadow tables not counted).
+# Every desk table a fresh schema creates (FTS shadow tables not counted).
 DESK_TABLES = (
     "companies", "sec_ticker_map", "sec_overrides", "filings", "documents", "documents_fts",
     "xbrl_facts", "metrics", "findings", "findings_fts", "notes", "notes_fts", "premise",
@@ -352,7 +352,7 @@ def _fts_triggers() -> str:
 
 
 def ensure_desk_schema(conn) -> None:
-    """Create every §6.1 table, index and FTS trigger. Safe to run again."""
+    """Create every desk table, index and FTS trigger. Safe to run again."""
     _migrate_jobs_kind(conn)
     conn.executescript(DESK_SCHEMA)
     conn.executescript(_fts_triggers())
@@ -362,7 +362,7 @@ def ensure_desk_schema(conn) -> None:
 
 def _migrate_broker_jobs(conn) -> None:
     """Add ``broker_jobs.not_before`` to an older ledger. NULL means the job may run at once.
-    An Approve tap while the market cannot take the order sets it to the send time (§10.5).
+    An Approve tap while the market cannot take the order sets it to the send time.
     Two processes that start together may both try the ALTER: the second one skips."""
     have = {r[1] for r in conn.execute("PRAGMA table_info(broker_jobs)").fetchall()}
     if "not_before" in have:
@@ -379,12 +379,11 @@ BROKER_JOB_COLUMNS = ("id", "kind", "proposal_id", "recovery", "status", "reques
 
 
 def _migrate_broker_jobs_kind(conn) -> None:
-    """Widen ``broker_jobs.kind`` to ``query`` and add ``payload_json`` and ``result_json``
-    (owner, 2026-11-09: Robinhood reads from the chat). A ``query`` job runs one Robinhood
-    read or no-money action (``lib.desk.brokerq``); it can place nothing. SQLite cannot change
-    a CHECK in place, so this rebuilds the table and keeps every row and id. It does nothing
-    on a fresh or a widened ledger. The check runs again inside the write lock, so two
-    processes that start together rebuild the table once."""
+    """Widen ``broker_jobs.kind`` to ``query`` and add ``payload_json`` and ``result_json``.
+    A ``query`` job runs one Robinhood read or no-money action (``lib.desk.brokerq``); it can
+    place nothing. SQLite cannot change a CHECK in place, so this rebuilds the table and keeps
+    every row and id. It does nothing on a fresh or a widened ledger. The check runs again
+    inside the write lock, so two processes that start together rebuild the table once."""
     def old_sql():
         row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='broker_jobs'").fetchone()
         sql = row[0] if row else None
@@ -416,7 +415,7 @@ def _migrate_broker_jobs_kind(conn) -> None:
 
 
 def _migrate_jobs_kind(conn) -> None:
-    """Widen the ``jobs.kind`` CHECK of an older ledger to allow ``reflect`` (plan §6.5).
+    """Widen the ``jobs.kind`` CHECK of an older ledger to allow ``reflect``.
     SQLite cannot change a CHECK in place, so this rebuilds the table and
     keeps every row and id. It runs before ``DESK_SCHEMA``. It does nothing on a fresh
     ledger (no table yet) or on a widened one. The check runs again inside the write lock,
@@ -494,7 +493,7 @@ def age_seconds(value, now: Optional[datetime] = None) -> Optional[float]:
 
 
 def canonical_json(obj) -> str:
-    """Sorted keys, no spaces: the form ``payload_sha256`` hashes (§10.1 rule 1)."""
+    """Sorted keys, no spaces: the form ``payload_sha256`` hashes."""
     return json.dumps(obj, sort_keys=True, separators=(",", ":"))
 
 
@@ -637,7 +636,7 @@ def enqueue_job(conn, *, kind: str, payload: dict, requested_by: str, now: str) 
 
 
 def enqueue_snapshot_job(conn, *, requested_by: str, now: str) -> int:
-    """Queue one broker ``snapshot`` job. A snapshot job places nothing (§11.3)."""
+    """Queue one broker ``snapshot`` job. A snapshot job places nothing."""
     cur = conn.execute(
         "INSERT INTO broker_jobs (kind, status, requested_by, created_at) "
         "VALUES ('snapshot', 'queued', ?, ?)", (requested_by, now))
@@ -669,7 +668,7 @@ def insert_desk_message(conn, *, chat_id, text: str, source: str, now: str,
     return int(cur.lastrowid or 0)
 
 
-# --- retrieval (§6.2) --------------------------------------------------------------
+# --- retrieval ----------------------------------------------------------------------
 
 _OPERATORS = {"AND", "OR", "NOT"}
 _TOKEN_RE = re.compile(r'NEAR\([^)]*\)|"[^"]*"|\S+')
@@ -736,7 +735,7 @@ SEARCH_KINDS = tuple(_SEARCH)
 
 def search(conn, query: str, *, ticker: Optional[str] = None, kinds: Optional[Iterable[str]] = None,
            since: Optional[str] = None, limit: int = 10) -> list:
-    """BM25 search over the four FTS indexes, merged by score (§6.2). A chat message has
+    """BM25 search over the four FTS indexes, merged by score. A chat message has
     no ticker, so a ticker filter leaves chat out. Raises ValueError on a bad argument."""
     limit = int(limit)
     if limit < 1 or limit > 20:

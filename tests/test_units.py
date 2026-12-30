@@ -4,8 +4,8 @@
 Run: .venv/bin/python tests/test_units.py
 
 The file covers the sizing clamps, the alert renderer, the config, the ledger rollups,
-the decision wall (plan §14.10), and the kept pure math (portfolio, goal, trend,
-attribution, benchmark). It uses no network, no broker and no LLM.
+the decision wall, and the pure math (portfolio, goal, trend, attribution, benchmark).
+It uses no network, no broker and no LLM.
 """
 
 import sys
@@ -26,11 +26,8 @@ SKIP = 0
 
 
 def skip(name, reason):
-    """Record a test that could NOT run, and say so out loud.
-
-    A silently-skipped test is indistinguishable from a passing one, which is how
-    an optional dependency turns into fake green. Every skip prints and is counted
-    in the summary line (which tests/run_e2e.sh parses).
+    """Record a test that could NOT run: it prints and counts in the summary line, which
+    tests/run_e2e.sh parses.
     """
     global SKIP
     SKIP += 1
@@ -65,10 +62,9 @@ def check_raises(name, fn, exc=Exception):
     print(f"  FAIL {name}: did not raise {exc.__name__}")
 
 
-# --- resolve_buy_dollars (plan §14.6): min(gap * fraction, available) ---------------
-# The caller computes `available` (buying power - buffer - cash floor - spent, §10.2 step 3)
-# and the gap (room under the target). The function only clamps. Below the floor
-# max(min_notional, MIN_SELL_NOTIONAL_USD) it returns (0.0, "below_min"). Never negative.
+# --- resolve_buy_dollars: min(gap * fraction, available) -----------------------------
+# The caller computes `available` and the gap (room under the target); the function only clamps.
+# Below max(min_notional, MIN_SELL_NOTIONAL_USD) it returns (0.0, "below_min"). Never negative.
 _rb = sizing.resolve_buy_dollars
 check("buy: the gap binds when it is under available (500 of 1000)", _rb(500.0, 1.0, available=1000.0)[0], 500.0)
 check("buy: available binds when it is under the gap (250 of 500)", _rb(500.0, 1.0, available=250.0)[0], 250.0)
@@ -98,8 +94,7 @@ check("buy: room_under_target feeds the gap (45 - 30 = 15)",
       _rb(sizing.room_under_target(45.0, 30.0), 1.0, available=100.0)[0], 15.0)
 check("buy: a name at its target has no room -> below_min",
       _rb(sizing.room_under_target(45.0, 50.0), 1.0, available=100.0), (0.0, "below_min"))
-# §14.6 DELETE: the prose sizing parser and the signal, cadence, consistency and PTJ
-# helpers are gone. A model never sizes an order.
+# A model never sizes an order: the prose sizing parser and its helpers must not return.
 for _gone in ("parse_sizing_to_dollars", "VALID_SIGNALS", "plan_action", "cooldown_ok",
               "within_action_cap", "is_material_change", "direction_of", "is_reversal",
               "reversal_rate", "count_discretionary_reversals", "strategy_consistency_verdict",
@@ -119,9 +114,8 @@ check("nothing held", sizing.resolve_sell_quantity(0.0, 1.0), 0.0)
 
 
 # --- resolve_sell_quantity_min_notional (sub-$1 fractional sell guard) ---
-# RH rejects any fractional order with notional < $1. A model trim on a thin
-# position can land below that floor; we bump the qty UP to clear $1 (clamped to
-# held), or skip cleanly when the WHOLE position is under the floor (dust).
+# RH rejects any fractional order with notional < $1: bump the qty UP to clear $1 (clamped to
+# held), or skip when the WHOLE position is under the floor (dust).
 _mn = sizing.resolve_sell_quantity_min_notional
 # trim already clears $1 -> unchanged
 check("trim clears floor", _mn(2.0, 1.0, 140.0), (1.0, "trim"))
@@ -130,13 +124,8 @@ check("trim clears floor", _mn(2.0, 1.0, 140.0), (1.0, "trim"))
 
 
 def _bump_ok(held, raw, quote, min_notional=1.0):
-    """Assert the INVARIANT a bumped sell must hold, not a magic quantity.
-
-    The old cases pinned ``round(1.0/140.0, 6)``. That constant only clears the
-    floor because quote=140 happens to round UP. `round()` truncates downward at
-    other prices: 7 of the 12 live names produced a sub-$1 order and Robinhood
-    rejected every one. A test that pins one lucky quote cannot see that. Assert
-    what the broker actually requires.
+    """Assert what the broker requires of a bumped sell (clears the floor, at most held), not one
+    quantity: rounding must not truncate it under the floor.
     """
     qty, reason = _mn(held, raw, quote, min_notional=min_notional)
     return (reason == "bumped_to_min"
@@ -145,15 +134,13 @@ def _bump_ok(held, raw, quote, min_notional=1.0):
 
 
 check("bumped to $1", _bump_ok(0.02, 0.005, 140.0), True)
-# REGRESSION (2026-08-11): sweep the REAL live quotes. Under the old `round()`
-# form ANET/BSOL/CEG/GEV/SMH/SPCX/VRT all landed under $1 and were rejected.
+# Sweep real quotes: rounding must never leave an order under $1.
 _live_quotes = [197.85, 30.98, 10.33, 278.36, 190.81, 1011.88,
                 718.45, 572.93, 534.20, 133.29, 45.17, 281.81]
 check("no live quote yields a sub-floor sell",
       all(_bump_ok(100.0, 0.000001, q) for q in _live_quotes), True)
-# bumped qty never exceeds held (long-only invariant): a $1 bump would need more
-# than held -> capped at held. Here held=0.008 (=$1.12, whole >= $1) but the
-# cheapest qty clearing $1 is 1/140=0.007143 (< held), so we bump to 0.007143.
+# The bumped qty never exceeds held: held 0.008 (=$1.12) covers the cheapest qty that clears
+# $1 (1/140=0.007143).
 check("bump clamped to held", _bump_ok(0.008, 0.004, 140.0), True)
 # whole position under $1 (dust) -> skip_dust, no error
 check("dust whole pos <$1", _mn(0.004, 0.002, 140.0), (0.0, "skip_dust"))  # 0.004*140=$0.56
@@ -169,7 +156,7 @@ check("custom $2 floor", _bump_ok(0.02, 0.005, 140.0, min_notional=2.0), True)
 # clearing $1 (1/140=0.007143), which is < held (0.0072) -> a sliver stays.
 check("bump leaves sliver", _bump_ok(0.0072, 0.003, 140.0), True)
 
-# --- F2: bump_to_min flag (TRIM=skip vs EXIT=bump) + raised economic floor ---
+# --- bump_to_min flag (TRIM=skip vs EXIT=bump) + raised economic floor ---
 # TRIM semantics (bump_to_min=False): a sub-floor trim (raw < $5) whose WHOLE position clears
 # the floor SKIPS (churn guard) instead of bumping up. held 0.05*140=$7 (>=$5, not dust); raw
 # 0.01*140=$1.40 (< $5) -> skip_below_min.
@@ -178,14 +165,14 @@ check("F2 trim below $5 floor -> skip_below_min",
 # a trim that CLEARS the raised floor is unchanged ('trim'): 0.05*140=$7 >= $5.
 check("F2 trim clears raised floor -> trim",
       _mn(0.05, 0.05, 140.0, min_notional=5.0, bump_to_min=False), (0.05, "trim"))
-# skip_dust (whole pos under floor) still PRECEDES the bump/skip choice (the review-flagged
-# ordering): 0.004*140=$0.56 < $5 -> skip_dust regardless of bump_to_min.
+# skip_dust (whole pos under floor) still PRECEDES the bump/skip choice:
+# 0.004*140=$0.56 < $5 -> skip_dust regardless of bump_to_min.
 check("F2 dust precedes skip_below_min",
       _mn(0.004, 0.002, 140.0, min_notional=5.0, bump_to_min=False), (0.0, "skip_dust"))
 # EXIT semantics (bump_to_min=True, $1 floor): a sub-$1 sliver still BUMPS so wind-downs finish.
 check("F2 exit still bumps at the $1 floor",
       _bump_ok(0.02, 0.005, 140.0, min_notional=1.0), True)
-# default (bump_to_min omitted) is the pre-F2 bump behavior (back-compat).
+# default (bump_to_min omitted) bumps.
 check("F2 default bump_to_min=True (back-compat)",
       _bump_ok(0.02, 0.005, 140.0), True)
 
@@ -227,7 +214,7 @@ check("summarize collapses whitespace", notify.summarize("a\n\n  b   c"), "a b c
 check("summarize truncates w/ ellipsis", notify.summarize("x" * 1000, 10), "x" * 10 + "…")
 check("summarize None -> empty", notify.summarize(None), "")
 
-# --- notify.build_alert (plan §14.9): the three alert kinds -----------------------
+# --- notify.build_alert: the three alert kinds -------------------------------------
 _ALERT_BASE = {"date": "2026-05-30", "now_iso": "2026-05-30T16:00:00-04:00"}
 _da = notify.build_alert({**_ALERT_BASE, "kind": "auth_error", "event_detail": "401 token expired"})
 check("build_alert returns {telegram, content_hash, kind}", set(_da), {"telegram", "content_hash", "kind"})
@@ -235,7 +222,7 @@ check("build_alert keeps the auth_error kind", _da["kind"], "auth_error")
 check("build_alert maps an unknown kind to error", notify.build_alert({**_ALERT_BASE, "kind": "digest"})["kind"], "error")
 check("build_alert content_hash == content_hash(model)", _da["content_hash"],
       notify.content_hash({**_ALERT_BASE, "kind": "auth_error", "event_detail": "401 token expired"}))
-# §14.9 DELETE: the email and digest renderers are gone; digest_hash is now content_hash.
+# No email or digest renderer; the hash function is content_hash.
 for _gone in ("build_digest", "is_silent", "_render_telegram", "_render_telegram_digest", "_render_html",
               "_render_text", "_subject", "_shell", "_card", "_pill", "_pnl_pill", "_banner", "_hero",
               "_action_card", "_detail_block", "_ticker_card", "_preheader", "_circle", "_palette",
@@ -265,7 +252,7 @@ _err_tg = notify.build_alert({**_ALERT_BASE, "kind": "error", "severity": "criti
                               "event_detail": "the check blew up"})["telegram"]
 check_true("telegram error names the stage and shows the detail",
            "execute" in _err_tg and "the check blew up" in _err_tg)
-# §14.9: the halt blocks taps for the day and lifts with a resume_trading proposal; no `rm KILL`.
+# The halt blocks taps for the day and lifts with a resume_trading proposal; no `rm KILL`.
 _halt_model = {**_ALERT_BASE, "kind": "halt", "event_detail": "equity fell 21%"}
 _halt_tg = notify.build_alert(_halt_model)["telegram"]
 _halt_steps = " ".join(notify.action_steps(_halt_model))
@@ -276,7 +263,7 @@ check_true("halt telegram: no `rm KILL`, names resume_trading",
            "rm /opt/quiver/KILL" not in _halt_tg and "rm KILL" not in _halt_tg and "resume_trading" in _halt_tg)
 check_true("halt steps: the halt blocks the taps for today", "today" in _halt_steps.lower())
 
-# --- canonical stages and severity (§14.9) ---
+# --- canonical stages and severity ---
 check("stage: auth_error derives broker_auth", notify.stage_of({"kind": "auth_error"}), "broker_auth")
 check("stage: halt derives daily_loss_halt", notify.stage_of({"kind": "halt"}), "daily_loss_halt")
 check("stage: an explicit stage wins", notify.stage_of({"kind": "error", "stage": "snapshot"}), "snapshot")
@@ -304,7 +291,7 @@ check_true("warning telegram has no recovery paragraph", "What to do" not in not
 check("nan money -> em-dash", notify._fmt_money(float("nan")), "—")
 check("inf pct -> em-dash", notify._fmt_pct(float("inf")), "—")
 
-# --- content_hash: keyed on (kind, stage, severity); dry_run is gone (§14.9) ---
+# --- content_hash: keyed on (kind, stage, severity); a dry_run field is ignored ---
 _m_err = {**_ALERT_BASE, "kind": "error", "severity": "critical", "stage": "execute",
           "event_detail": "the check blew up"}
 _he = notify.content_hash(_m_err)
@@ -372,7 +359,7 @@ try:
 finally:
     _tgm.post = _orig_post
 
-# --- config: notify block fail-safe + validation (§14.8) ---
+# --- config: notify block fail-safe + validation ---
 check("notify off when absent", make_config().notify.enabled, False)
 check("notify on only when enabled is exactly True", make_config({"enabled": True}).notify.enabled, True)
 check("enabled must be exactly True (string -> off)", make_config({"enabled": "yes"}).notify.enabled, False)
@@ -388,7 +375,7 @@ check("NotifyConfig keeps only enabled/on_error/on_warning (§14.8)",
 check("old email keys in notify are ignored, not loaded",
       make_config({"enabled": True, "to": ["a@b.com"], "alerts_to": ["p@b.com"], "on_complete": True,
                    "from": "x@y.com", "subject_prefix": "[Q]"}).notify.enabled, True)
-# §14.8: no dry-run stage. The tap is the gate.
+# No dry-run stage. The tap is the gate.
 check_true("Config has no dry_run field (§14.8)", "dry_run" not in {f.name for f in _dcs.fields(_cfg_def)})
 check_true("a legacy dry_run key does not create the field",
            not hasattr(load_config(_write_config({**_base_config(), "dry_run": True})), "dry_run"))
@@ -535,9 +522,8 @@ check_true("scorecard avg move shown", "avg move" in _sc)
 check_true("scorecard realized P&L line", "Realized P&L" in _sc and "$+1.50" in _sc)
 check_true("scorecard shows pending row", "pending" in _sc)
 
-# realized P&L is a NAME-level figure that `reflect` copies onto EVERY pending decision
-# for a ticker when it closes; with multi-tranche buys that lands the IDENTICAL value on
-# several rows. The scorecard must dedup the close (sum of DISTINCT values), not triple it.
+# `reflect` copies the name-level realized P&L onto every pending decision of a ticker, so the
+# scorecard sums DISTINCT values only.
 _dup_rows = [
     {"trade_date": "2026-05-28", "signal": "Buy", "directional_return": 0.01, "holding_days": 3,
      "realized_pnl": 50.0, "rationale": "tranche 3"},
@@ -581,10 +567,7 @@ check("pending row directional is None", _dw[0]["directional_return"], None)
 check_true("integrated scorecard reflects 1 resolved",
            "2 decision(s), 1 resolved" in memory.build_scorecard("AAPL", _dw))
 
-# --- T1 REGRESSION: un-poison the scorecard --------------------------------
-# A SKIP decision puts no capital at risk; grading it directionally was the live
-# poison (CBRS Underweight/skip into a +9% move scored as a MISS -> fictitious low
-# hit-rate -> the loop steers AWAY from working names). It must be excluded.
+# --- a SKIP puts no capital at risk, so the scorecard must not grade it -----------
 _poison_rows = [
     {"trade_date": "2026-06-02", "signal": "Buy", "intent": "buy",
      "directional_return": 0.02, "holding_days": 5, "rationale": "real long"},
@@ -598,9 +581,8 @@ check_true("REGRESSION: skip-into-rising-price is not a miss",
 check("is_hit still pure (skip filtering is scorecard-level, not is_hit)",
       memory.is_hit("Underweight", 0.09), False)
 
-# --- T1: benchmark-relative (alpha) grading, not absolute beta --------------
-# A long that rose +10% absolute but UNDERPERFORMED the benchmark (alpha -2%) is a
-# SKILL miss; absolute grading would call it a hit (pure market beta).
+# --- benchmark-relative (alpha) grading, not absolute beta ------------------------
+# A long up 10% that trails the benchmark (alpha -2%) is a SKILL miss.
 _alpha_rows = [
     {"trade_date": "2026-06-03", "signal": "Buy", "intent": "buy",
      "directional_return": 0.10, "alpha": -0.02, "holding_days": 5, "rationale": "lagged QQQ"},
@@ -611,7 +593,7 @@ check("score_return falls back to directional", memory.score_return({"directiona
 check_true("alpha-graded Buy that lagged benchmark is a MISS (0/1)", "0/1" in _asc)
 check_true("scorecard labels metric basis excess-vs-benchmark", "excess-vs-benchmark" in _asc)
 
-# --- T1: basis surfaced per recent decision (cross-day learning) ------------
+# --- basis surfaced per recent decision (cross-day learning) ------------
 _basis_rows = [
     {"trade_date": "2026-06-04", "signal": "Buy", "intent": "buy", "basis": "power_bottleneck",
      "directional_return": 0.03, "holding_days": 5, "rationale": "CEG PPA"},
@@ -622,7 +604,7 @@ check_true("scorecard surfaces the strategy basis tag", "[power_bottleneck]" in 
 
 # ============================ RISK CONFIG ======================================
 def make_loop_config(risk_extra=None):
-    """A config with extra ``risk:`` keys (the risk-config helper; the loop block is gone)."""
+    """A config with extra ``risk:`` keys."""
     d = _base_config()
     if risk_extra:
         d["risk"].update(risk_extra)
@@ -646,7 +628,7 @@ check_raises("config: daily_loss_halt_pct <= 0 raises",
 _cfg_yaml = yaml.safe_load((Path(__file__).resolve().parent.parent / "config.yaml").read_text(encoding="utf-8"))
 check("config: the 20% daily-loss halt in config.yaml is kept", float(_cfg_yaml["risk"]["daily_loss_halt_pct"]), 20.0)
 check_true("config: config.yaml has no dry_run key (§14.8)", "dry_run" not in _cfg_yaml)
-# §14.8: the deleted RiskConfig fields are gone; a legacy key in the risk block is ignored.
+# A legacy key in the risk block is ignored.
 _rc_fields = {f.name for f in _dcs.fields(make_loop_config().risk)}
 for _gone in ("max_actions_per_ticker_per_day", "max_analyses_per_ticker_per_day", "rebalance_enabled",
               "reconcile_unmanaged", "consistency_enabled", "max_discretionary_reversals",
@@ -654,7 +636,7 @@ for _gone in ("max_actions_per_ticker_per_day", "max_analyses_per_ticker_per_day
     check_true(f"config: RiskConfig.{_gone} is deleted (§14.8)", _gone not in _rc_fields)
 check("config: a legacy risk key is ignored, not loaded",
       make_loop_config(risk_extra={"conviction_rebalance_min_delta_pct": 3.5}).risk.min_trade_notional, 5.0)
-# §14.8: the desk: block start values, each checked against its §10.3 range.
+# The desk: block start values, each checked against its allowed range.
 _dd = make_loop_config().desk
 check("config: desk defaults (§14.8)",
       (_dd.requote_tolerance_pct, _dd.margin_of_safety_pct, _dd.valuation_discount_rate,
@@ -664,20 +646,12 @@ check_raises("config: a desk value outside its range raises",
              lambda: load_config(_write_config(_cfg_desk_bad)), ConfigError)
 
 
-# ============================ THE DECISION WALL (plan §14.10) ===================
-# THE INVARIANT: every module under lib/ sits on the ANALYSIS side of the wall. It must
-# not IMPORT a sizing, limit or approval module (Mechanism A: AST over the real import
-# nodes, because modules describe the wall in their docstrings and a text scan would
-# false-positive on "never imports lib.sizing"). It must not NAME a broker tool, a trading
-# limit or the approval entry points (Mechanism B: a word-boundary source scan, so the
-# ledger's active_target_portfolio is not read as get_portfolio).
-#
-# The roster is ENUMERATED FROM THE FILESYSTEM. A NEW module is INSIDE the wall by
-# default and must be exempted ON PURPOSE below. A grant is ITEMIZED: it names the exact
-# wall items the module may use, so the module stays walled against every other item.
-# Meta-checks keep the roster and the grants honest: the roster has a floor (a bad cwd
-# would make every check pass with no module), a grant must name a module that exists,
-# and a grant must be load-bearing (the dead-grant check).
+# ============================ THE DECISION WALL ===================
+# Every module under lib/ is on the ANALYSIS side. It must not IMPORT a sizing, limit or approval
+# module (an AST scan of imports, because docstrings describe the wall) nor NAME a broker tool,
+# a trading limit or an approval entry point (a word-boundary source scan). The roster comes
+# from the filesystem, so a new module is inside the wall until a grant names the exact items
+# it may use. Meta-checks keep the roster and the grants honest.
 import ast as _ast  # noqa: E402
 import re as _re  # noqa: E402  (used by the source scans below and later blocks)
 import subprocess as _wsp  # noqa: E402
@@ -690,42 +664,34 @@ _BROKER_TOOLS = ("get_portfolio", "get_equity_positions", "get_equity_quotes", "
                  "get_trade_approval_setting", "get_trade_approvals", "get_accounts")
 _WALL_SYMBOLS = ("buying_power", "remaining_daily_cap", "RiskConfig", "handle_tap", "apply_change") + _BROKER_TOOLS
 
-# The ONLY opt-outs. Value = the exact wall items that module may reach for; every other
-# item still applies to it. The plan's §14.10 list is the start; the dead-grant check and
-# the ungranted-item check below set each grant to what the code really does. The
-# changes from the plan list are in the comments (and in the run's plan_deviations).
+# The ONLY opt-outs: module -> the exact wall items it may use; every other item still applies.
+# The checks below fail an unused grant and an ungranted use.
 _WALL_GRANTS = {
     "lib/config.py":         {"RiskConfig"},
     # broker_snapshots has a buying_power column.
     "lib/desk/store.py":     {"buying_power"},
     "lib/desk/proposals.py": {"lib.sizing", "lib.config", "buying_power", "apply_change"},
-    # execution.py parses the raw broker tool results keyed by tool name (§11.2). The plan
-    # list also names review_equity_order and get_trade_approvals; execution.py names
-    # neither (broker_guard records the review), so the dead-grant check drops them.
+    # execution.py parses the raw broker tool results keyed by tool name.
     "lib/desk/execution.py": {"lib.sizing", "lib.config", "buying_power", "get_portfolio",
                               "get_equity_positions", "get_equity_quotes", "get_equity_orders",
                               "place_equity_order", "get_trade_approval_setting"},
     "lib/desk/approvals.py": {"lib.config", "handle_tap", "apply_change"},
-    # 2026-11-09: the list of Robinhood reads the desk may ask quiver-broker for. It names
-    # read tools only; the guard holds its own copy and denies every place and cancel there.
-    # It also names cancel_equity_order: only a confirmed cancel_order card queues it.
+    # The Robinhood reads the desk may request (the guard holds its own copy), plus
+    # cancel_equity_order: only a confirmed cancel_order card queues it.
     "lib/desk/brokerq.py":   {"get_portfolio", "get_equity_positions", "get_equity_quotes", "get_equity_orders",
                               "get_trade_approval_setting", "cancel_equity_order"},
     "lib/desk/settings.py":  {"lib.config"},
-    # The snapshot field (the desk tool is portfolio_view). tools.py also loads the config
-    # (load_config) for the runtime; the plan list lacks lib.config.
+    # The snapshot field (the desk tool is portfolio_view); load_config for the runtime.
     "lib/desk/tools.py":     {"lib.config", "buying_power"},
-    # Not in the plan list: agent.py loads the config (load_config) for the runtime.
+    # agent.py loads the config (load_config) for the runtime.
     "lib/desk/agent.py":     {"lib.config"},
-    # Not in the plan list: the attribution report (moved out of tick.py so the desk tools
-    # never import tick) reads config.yaml for the strategy book fallback.
+    # The attribution report reads config.yaml for the strategy book fallback. It lives outside
+    # tick.py so the desk tools never import tick.
     "lib/factor_report.py":  {"lib.config"},
-    # The plan list grants lib/sizing.py {"buying_power"}; sizing.py no longer names it
-    # (the caller passes `available`, §14.6), so the dead-grant check drops that grant.
 }
 _RESEARCH = ["lib/desk/%s.py" % m for m in ("edgar", "sections", "xbrl", "valuation", "transcripts",
              "news", "etf", "documents", "findings", "events", "levels", "learning")]
-# W2: a research module also imports none of these.
+# A research module also imports none of these.
 _RESEARCH_FORBIDDEN = _WALL_IMPORTS | {"lib.desk.proposals", "lib.desk.tools", "lib.desk.agent",
                                        "lib.desk.outbox", "lib.telegram", "subprocess"}
 
@@ -740,7 +706,8 @@ def _imported_modules(src: str, relpath=None, siblings=False) -> set:
     """Every module a source imports: absolute, relative (resolved when relpath is given),
     `from X import name` as X.name, and the string argument of importlib.import_module /
     __import__. With ``siblings``, a bare `import name` also counts as <package>.name (a
-    runner script imports its sibling files that way; §14.12)."""
+    runner script imports its sibling files that way).
+    """
     mods = set()
     pkg = _package_of(relpath) if relpath else None
     for _node in _ast.walk(_ast.parse(src)):
@@ -812,13 +779,13 @@ check("wall scanner: `subprocess` is caught for a research module",
 check("wall scanner: `lib.desk.store` is not a forbidden module",
       _hits(_scan("from lib.desk import store"), _RESEARCH_FORBIDDEN), set())
 
-# --- the old 1336 check, renamed (§14.10): lib/sizing.py imports nothing from lib ---
+# --- lib/sizing.py imports nothing from lib ---
 _sizsrc = (_REPO / "lib" / "sizing.py").read_text(encoding="utf-8")
 _siz_lib = {m for m in _imported_modules(_sizsrc, "lib/sizing.py") if m == "lib" or m.startswith("lib.")}
 check("lib/sizing.py imports nothing from lib", sorted(_siz_lib), [])
 check_true("lib/signals.py is gone (renamed to lib/sizing.py, §14.6)", not (_REPO / "lib" / "signals.py").exists())
 
-# --- W1: the roster, the stale-grant and the dead-grant checks -----------------------
+# --- the roster, the stale-grant and the dead-grant checks -------------------------
 _WALL_ROSTER = sorted(p.relative_to(_REPO).as_posix() for p in _REPO.glob("lib/**/*.py")
                       if "__pycache__" not in p.parts)
 # Meta-guard: an empty/short roster would make every wall check below pass VACUOUSLY.
@@ -826,7 +793,7 @@ check_true(f"wall W1: roster enumerates lib/ ({len(_WALL_ROSTER)} found, want >=
 # Meta-guard: a grant naming a module that no longer exists is a stale exemption.
 for _g in sorted(_WALL_GRANTS):
     check_true(f"wall W1: grant target {_g} still exists (no stale exemption)", _g in _WALL_ROSTER)
-# The deleted modules' grants are gone (§14.10 W1).
+# No grant names a deleted module.
 for _g in ("lib/risk.py", "lib/wall_replay.py", "lib/learn.py", "lib/reflect_memory.py", "lib/ledger.py",
            "lib/signals.py"):
     check_true(f"wall W1: no grant for {_g}", _g not in _WALL_GRANTS)
@@ -844,7 +811,7 @@ for _mod in _WALL_ROSTER:
     check_true(f"{_mod}: every wall grant is load-bearing"
                + (f" -> drop {sorted(_dead)} from _WALL_GRANTS" if _dead else ""), not _dead)
 
-# --- W2: the research modules get no grant and stay on the analysis side --------------
+# --- the research modules get no grant and stay on the analysis side ---------------
 for _mod in _RESEARCH:
     _p = _REPO / _mod
     check_true(f"wall W2: research module {_mod} exists", _p.is_file())
@@ -858,7 +825,7 @@ for _mod in _RESEARCH:
     _bad_sym = [s for s in _BROKER_TOOLS if _re.search(rf"\b{_re.escape(s)}\b", _src)]
     check_true(f"wall W2: {_mod} names no broker tool" + (f" -> {_bad_sym}" if _bad_sym else ""), not _bad_sym)
 
-# --- W3: the desk tools (§5.4) can read, queue a snapshot, and nothing else ------------
+# --- the desk tools can read, queue a snapshot, and nothing else --------------------
 _TOOLS_PATH = _REPO / "lib" / "desk" / "tools.py"
 _tools_src = _TOOLS_PATH.read_text(encoding="utf-8")
 _tools_tree = _ast.parse(_tools_src)
@@ -867,7 +834,7 @@ _W3_NAMES = {"approvals", "execution", "handle_tap", "apply_change", "subprocess
              # A dynamic import can load lib.desk.execution from a built string.
              "importlib", "import_module", "__import__"}
 def _w3_identifiers(src, rel):
-    """The W3 names that a source imports or uses as an identifier."""
+    """The banned names that a source imports or uses as an identifier."""
     bad = set()
     for m in _imported_modules(src, rel):
         bad |= set(m.split(".")) & _W3_NAMES
@@ -919,7 +886,7 @@ def _w3_write_opens(src):
 check("wall W3: tools.py names no approval, execution, process or write identifier",
       sorted(_w3_identifiers(_tools_src, "lib/desk/tools.py")), [])
 check("wall W3: tools.py opens no file for write (mode with w, a, x or +)", _w3_write_opens(_tools_src), [])
-# The W3 scanner binds on each form it must refuse.
+# The scanner binds on each form it must refuse.
 for _w3_src, _w3_want in (("from lib.desk import approvals", {"approvals"}),
                           ("from lib.desk.execution import check", {"execution"}),
                           ("import subprocess", {"subprocess"}), ("import shutil", {"shutil"}),
@@ -964,9 +931,8 @@ _tools_calls = {n.func.attr for n in _ast.walk(_tools_tree)
 check("wall W3: tools.py calls no store function that inserts a non-snapshot broker job",
       sorted(f for f in _tools_calls if f in _store_bj and not _store_bj[f]), [])
 
-# --- W4: one approver, one executor -------------------------------------------------
-# "Tracked" = the files git tracks plus the new files it does not ignore (the build adds
-# them before the commit).
+# --- one approver, one executor -----------------------------------------------------
+# "Tracked" = the files git tracks plus the new files it does not ignore.
 _TRACKED_PY = sorted(set(_wsp.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.py"],
                                   cwd=_REPO, capture_output=True, text=True, check=True).stdout.split()))
 _TRACKED_PY = [p for p in _TRACKED_PY if (_REPO / p).is_file()]
@@ -1012,8 +978,7 @@ _appr_sql_tests = [p for p in _appr_sql if _is_test(p)]
 if _appr_sql_tests:
     print(f"  NOTE wall W4: test files that hold the approve SQL text: {_appr_sql_tests}")
 
-# --- W5: no tracked .py file imports a module of the §14 delete set ------------------
-# §14.1-§14.4 DELETE rows, plus the RENAME rows whose old module name is now gone.
+# --- no tracked .py file imports a removed module ------------------------------------
 _DELETED_MODULES = (
     "analyze",
     "lib.allocate", "lib.calibrate", "lib.levers", "lib.learn", "lib.reflect_memory", "lib.risk",
@@ -1023,7 +988,7 @@ _DELETED_MODULES = (
     "lib.dataflows.y_finance", "lib.dataflows.congress", "lib.dataflows.fedreg", "lib.dataflows.stocktwits",
     "deploy.runner.run_tick", "deploy.runner.run_intel", "deploy.runner.chat_history",
     "scripts", "bench", "quiver_eve", "quill_data",
-    # RENAME: the old names no longer exist.
+    # Old names of renamed modules.
     "lib.signals", "deploy.runner.order_guard", "deploy.runner.chat_guard",
 )
 for _dm in _DELETED_MODULES:
@@ -1038,7 +1003,7 @@ for _p in _TRACKED_PY:
     check_true(f"wall W5: {_p} imports no deleted module" + (f" -> {sorted(_dead_imp)}" if _dead_imp else ""),
                not _dead_imp)
 
-# --- reverse wall (§18.5 step 4): the approver and the executor never import the agent side ---
+# --- reverse wall: the approver and the executor never import the agent side ---
 _AGENT_SIDE = {"lib.desk.tools", "lib.desk.agent"}
 for _mod in ("lib/desk/approvals.py", "lib/desk/execution.py"):
     _rev = _hits(_imported_modules((_REPO / _mod).read_text(encoding="utf-8"), _mod), _AGENT_SIDE)
@@ -1068,7 +1033,7 @@ for _mod in ("lib/desk/approvals.py", "lib/desk/execution.py"):
     check_true(f"reverse wall: {_mod} does not reach tools.py or agent.py indirectly"
                + (f" -> {sorted(_reach)}" if _reach else ""), not _reach)
 
-# --- the injectable clock seam of lib.market (moved from test_e2e_wall_replay.py, §18.5) ---
+# --- the injectable clock seam of lib.market ---
 from datetime import datetime as _dtm  # noqa: E402
 from zoneinfo import ZoneInfo as _ZI  # noqa: E402
 import lib.market as _market  # noqa: E402
@@ -1105,7 +1070,7 @@ with _market.frozen_clock(_pin):
     check("clock: the outer pin returns after the nested block", _market.now_et(), _pin)
 check("clock: override None after the nested blocks", _market._now_override, None)
 # ============================================================================
-# Stage 0 — strategy layer (strategy.yaml + lib/strategy.py) + ledger tables.
+# strategy layer (strategy.yaml + lib/strategy.py) + ledger tables.
 # Pure + hermetic: the committed strategy.yaml, temp files, and a temp db only.
 # ============================================================================
 import dataclasses as _dc  # noqa: E402
@@ -1174,7 +1139,7 @@ check("config: garbled strategy.yaml -> None (fail-safe contract)",
 _rc = _RiskConfig(daily_loss_halt_pct=20, min_buying_power_buffer=5)
 check("config: RiskConfig defaults (cash sleeve SGOV, drift band 5, min trade $5)",
       (_rc.cash_sleeve_ticker, _rc.rebalance_drift_band_pct, _rc.min_trade_notional), ("SGOV", 5.0, 5.0))
-# §14.2: strategy.py keeps the seed parser; the regime and sleeve helpers are deleted.
+# No learning, regime or sleeve helpers in strategy.py.
 for _gone in ("LearningConfig", "ConsistencyConfig", "regime_label", "book_for_regime", "select_active_book",
               "regime_label_banded", "normalize_regime", "regime_scalar", "regime_with_confirmation",
               "sleeve_thesis"):
@@ -1184,8 +1149,7 @@ check_true("strategy: the fixture's learning/consistency/sleeves keys are ignore
 
 
 def _set_strategy_goal(led, **goal):
-    """Write one active goal with no holdings through the kept atomic writer (the
-    piecewise set_strategy_goal is deleted, §14.7)."""
+    """Write one active goal with no holdings through the atomic writer."""
     return led.set_strategy_goal_with_holdings(goal=goal, holdings=[])
 
 
@@ -1227,7 +1191,7 @@ for _gone in ("set_strategy_goal", "goal_tracking_series", "upsert_thesis_state"
 Path(_db).unlink(missing_ok=True)
 
 # ============================================================================
-# Stage 1 — pure portfolio/goal math + the sizing target-aware clamp helpers.
+# pure portfolio/goal math + the sizing target-aware clamp helpers.
 # ============================================================================
 import lib.portfolio as _pf  # noqa: E402
 import lib.goal as _goal  # noqa: E402
@@ -1256,15 +1220,14 @@ check("pf: SOL skipped (unquotable)", _book["SOL"]["intent"], "skip_unquotable")
 check("pf: SMH underweight -> buy", _book["SMH"]["intent"], "buy")
 check_true("pf: SMH buy delta positive (toward target)", _book["SMH"]["delta_dollars"] > 0)
 
-# --- item 1: band = a real no-trade dead-band with a config fallback + edge dollars ---
+# --- band = a real no-trade dead-band with a config fallback + edge dollars ---
 check("pf: resolve_band per-name binds", _pf.resolve_band_pct(3.0, 7.0, 5.0), 3.0)
 check("pf: resolve_band fallback to config when 0", _pf.resolve_band_pct(0.0, 20.0, 5.0), 5.0)
 check("pf: resolve_band capped at weight*0.5", _pf.resolve_band_pct(8.0, 6.0, 5.0), 3.0)
 check("pf: resolve_band config fallback also capped", _pf.resolve_band_pct(0.0, 4.0, 5.0), 2.0)
 check("pf: resolve_band weight 0 -> band 0 (no strand; full unwind to target 0)",
       _pf.resolve_band_pct(3.0, 0.0, 5.0), 0.0)
-# regression (review): a target-0 but still-ACTIVE held name must not keep a band-sized
-# residual. band resolves to 0 at target 0, so the trim winds it fully to 0 (not stranded at 5% of eq).
+# A target-0 but still ACTIVE held name: band resolves to 0, so the trim winds it fully out.
 _bz = [{"ticker": "ZZZ", "sleeve": "s", "target_weight": 0, "band": 0, "status": "active", "quotable": True}]
 _bkz = {r["ticker"]: r for r in _pf.construct_target_book(_bz, {"ZZZ": 16.0}, 200.0, default_band_pct=5.0)}
 check("pf: target-0 active held name has band_dollars 0 (no strand)", _bkz["ZZZ"]["band_dollars"], 0.0)
@@ -1272,8 +1235,8 @@ check("pf: target-0 active held name -> trim toward exact 0", _bkz["ZZZ"]["inten
 # and the sell sizing winds it fully out (excess over 0+0 = full held mv)
 check("sig: target-0 trim (band 0) sells the whole overshoot to 0",
       sizing.resolve_target_sell_quantity(1.6, 10.0, 16.0, 0.0, upper_band_dollars=0.0), 1.6)
-# A bandless (band=0) name must pick up the config fallback and emit band_dollars, so it
-# no longer churns on any drift and the trim pass can size to the edge.
+# A bandless (band=0) name must pick up the config fallback and emit band_dollars, so it does
+# not churn on any drift and the trim pass can size to the edge.
 _bt = [{"ticker": "AAA", "sleeve": "S", "target_weight": 10, "band": 0, "status": "active", "quotable": True}]
 _bk = {r["ticker"]: r for r in _pf.construct_target_book(_bt, {"AAA": 50.0}, 100.0, default_band_pct=5.0)}
 check("pf: bandless name gets config fallback band (10w,band0,cfg5 -> 5)", _bk["AAA"]["band"], 5.0)
@@ -1297,7 +1260,7 @@ check("goal: coarse_regime dead-band -> ON-TRACK", _goal.coarse_regime(0.5), "ON
 check("goal: coarse_regime None -> ON-TRACK", _goal.coarse_regime(None), "ON-TRACK")
 
 # --- goal: deposit-adjusted (time-weighted) return — external flows are NOT gains ---
-# No flows -> byte-identical to the legacy simple return (short-circuit, no float drift).
+# No flows -> exactly the simple return (short-circuit, no float drift).
 check_true("goal: TWR no-flows == legacy simple (+30%)",
            abs(_goal.time_weighted_return_pct(100.0, "2026-01-01",
                [("2026-02-01", 110.0), ("2026-03-01", 130.0)], []) - 30.0) < 1e-9)
@@ -1306,7 +1269,7 @@ check_true("goal: TWR strips a pure deposit (0%, not 900%)",
            abs(_goal.time_weighted_return_pct(100.0, "2026-01-01",
                [("2026-01-02", 1000.0)], [("2026-01-02", 900.0)])) < 1e-9)
 # Chained real gains around an early deposit: 100->150(+50%), +850 dep->1000, ->1100(+10%) = 65%
-# (the buggy simple return would read +1000%).
+# (the simple return would read +1000%).
 check_true("goal: TWR chains real gains around a deposit (65%, not 1000%)",
            abs(_goal.time_weighted_return_pct(100.0, "2026-01-01",
                [("2026-01-02", 150.0), ("2026-01-03", 1000.0), ("2026-01-04", 1100.0)],
@@ -1325,7 +1288,7 @@ check("goal: TWR empty points -> None",
       _goal.time_weighted_return_pct(100.0, "2026-01-01", [], [("2026-02-01", 5.0)]), None)
 
 # goal_progress: an explicit deposit-adjusted return de-inflates ahead_behind + alpha; with no
-# override it stays byte-identical to the legacy simple return.
+# override it uses the simple return.
 _gp_adj = _goal.goal_progress(100.0, 1000.0, 15, 12, "2026-01-01", "2026-07-02",
                               benchmark_annual_pct=3.6, cumulative_return_pct=0.0)
 check("goal: override cumulative used verbatim", _gp_adj["cumulative_return_pct"], 0.0)
@@ -1346,9 +1309,8 @@ check("ledger: cash_flows round-trip (date-ASC, signed)",
       [("2026-01-03", 900.0), ("2026-02-01", -50.0)])
 Path(_fdb).unlink(missing_ok=True)
 
-# compute_from_ledger integration (the RCA bug): a $900 deposit that grows a $100 seed to ~$1000
-# must NOT read as ~+900% return. With no flow recorded -> legacy inflated value; once the deposit
-# is recorded -> de-inflated to ~0%. This is the red/green anchor (old math fails the second check).
+# compute_from_ledger: a $900 deposit on a $100 seed must not read as +900%. Inflated with no
+# flow recorded, ~0% once the deposit is recorded.
 _cdb = tempfile.mktemp(suffix=".db")
 _cled = Ledger(_cdb)
 _set_strategy_goal(_cled, created_at="t", target_return_pct=15, horizon_months=12,
@@ -1366,10 +1328,9 @@ check_true("goal: compute_from_ledger deposit-adjusted ~0% (the fix)",
 Path(_cdb).unlink(missing_ok=True)
 
 # --- deposit auto-capture: infer suspected external flows from baseline jumps ---
-# (The Robinhood MCP exposes NO cumulative net-deposit figure — verified get_portfolio only
-#  returns a transient pending_deposits — so flows are inferred from the equity curve, then
-#  surfaced/opt-in-written. All pure/offline; nothing here reads limits/broker/halt.)
-# _goal_window (Gate-B F4): points >= start_date INCLUDE the anchor baseline; flows > start_date EXCLUDE a start-date flow.
+# Robinhood's MCP exposes no cumulative net-deposit figure, so flows are inferred from the
+# equity curve. _goal_window: points >= start_date INCLUDE the anchor baseline; flows >
+# start_date EXCLUDE a start-date flow.
 _gw_pts, _gw_fl = _goal._goal_window(
     [{"trade_date": "2026-01-01", "baseline_equity": 100.0},
      {"trade_date": "2026-01-03", "baseline_equity": 1000.0}],
@@ -1379,7 +1340,7 @@ check("flow: _goal_window points include the start-date baseline (>=)",
       [d for d, _e in _gw_pts], ["2026-01-01", "2026-01-03"])
 check("flow: _goal_window flows exclude a start-date flow (>)",
       [d for d, _a in _gw_fl], ["2026-01-03"])
-# detect_external_flows: the real RCA jump (98->246 in a day) is flagged as a deposit.
+# detect_external_flows: a 98->246 one-day jump is flagged as a deposit.
 _det = _goal.detect_external_flows([("2026-06-02", 98.03), ("2026-06-03", 245.98)], [], min_pct=25, min_abs=30)
 check("flow: deposit jump flagged (count/amount)", (len(_det), _det[0]["amount"]), (1, 147.95))
 check("flow: deposit direction+date", (_det[0]["direction"], _det[0]["trade_date"]), ("deposit", "2026-06-03"))
@@ -1403,8 +1364,7 @@ check("flow: multi-jump date-ASC order",
       [c["trade_date"] for c in _goal.detect_external_flows(
           [("d0", 100.0), ("d1", 1000.0), ("d2", 100.0)], [], min_pct=25, min_abs=30)], ["d1", "d2"])
 # flow_adjusted_returns: the deposit-adjusted daily return series. A deposit is not a gain.
-# The points are the production curve around the 2026-07-09 deposit ($800, checked against the
-# broker's cost basis + realized P&L and against hourly bars across the jump).
+# The points are a real equity curve around an $800 deposit.
 _fa_pts = [("2026-07-07", 235.73), ("2026-07-08", 238.84), ("2026-07-09", 1045.09), ("2026-07-10", 1046.36)]
 _fa_r, _fa_skip = _goal.flow_adjusted_returns(_fa_pts, [("2026-07-09", 800.0)], min_pct=25, min_abs=30)
 check("flow-adj: a recorded deposit leaves the market return of its day",
@@ -1425,9 +1385,7 @@ check("flow-adj: a non-positive / missing prior equity is dropped, never divided
 check("flow-adj: fewer than two points -> no returns",
       _goal.flow_adjusted_returns([("d0", 100.0)], [], min_pct=25, min_abs=30), ([], []))
 
-# compute_from_ledger with NO start_equity on the goal row (a `strategy-set` with no equity
-# input). Production had this from 2026-08-07: goal-track returned "insufficient equity
-# history" and wrote no row for two months. The anchor is the first baseline of the window.
+# With no start_equity on the goal row, the anchor is the first baseline of the window.
 _ndb = tempfile.mktemp(suffix=".db")
 _nled = Ledger(_ndb)
 _set_strategy_goal(_nled, created_at="t", target_return_pct=15, horizon_months=12,
@@ -1444,7 +1402,7 @@ check_true("goal: no start_equity -> anchored at the first baseline of the windo
            _nprog is not None and abs(_nprog["cumulative_return_pct"] - (2070.89 / 2033.22 - 1) * 100) < 1e-3)
 Path(_ndb).unlink(missing_ok=True)
 
-# confirmable_flows (Gate-B F-WALL-1): only SETTLED + PERSISTED jumps are auto-writable.
+# confirmable_flows: only SETTLED + PERSISTED jumps are auto-writable.
 _cand = _goal.detect_external_flows([("d0", 100.0), ("d1", 1000.0)], [], min_pct=25, min_abs=30)
 check("flow: unsettled jump (no later baselines) NOT confirmable",
       _goal.confirmable_flows([("d0", 100.0), ("d1", 1000.0)], _cand, confirm_days=2), [])
@@ -1458,7 +1416,7 @@ _cand_wd = _goal.detect_external_flows([("d0", 1000.0), ("d1", 100.0)], [], min_
 check("flow: withdrawal persisted (max stays low) -> confirmable",
       len(_goal.confirmable_flows([("d0", 1000.0), ("d1", 100.0), ("d2", 110.0), ("d3", 90.0)],
                                   _cand_wd, confirm_days=2)), 1)
-# suggest_flows_from_ledger (real Ledger) + red/green idempotency + Gate-B F4 anchor boundary.
+# suggest_flows_from_ledger (real Ledger): idempotency and the anchor boundary.
 _sdb = tempfile.mktemp(suffix=".db"); _sled = Ledger(_sdb)
 _set_strategy_goal(_sled, created_at="t", target_return_pct=15, horizon_months=12,
     benchmark="SGOV", benchmark_annual_pct=3.6, constraint_note="", macro_thesis_version="v",
@@ -1474,7 +1432,7 @@ check("flow: suggest suppressed once the flow is recorded (idempotent)",
       _goal.suggest_flows_from_ledger(_sled, _sgoal, min_pct=25, min_abs=30), [])
 check("flow: suggest no goal -> []", _goal.suggest_flows_from_ledger(_sled, None, min_pct=25, min_abs=30), [])
 Path(_sdb).unlink(missing_ok=True)
-# record_cash_flow_if_absent (Gate-B F-IDEMPOTENCY): atomic guard, at most one auto row per date.
+# record_cash_flow_if_absent: atomic guard, at most one auto row per date.
 _adb = tempfile.mktemp(suffix=".db"); _aled = Ledger(_adb)
 check_true("flow: if_absent first insert wins",
            _aled.record_cash_flow_if_absent(trade_date="2026-02-01", amount=100.0, note="auto:x", created_at="t"))
@@ -1494,8 +1452,8 @@ check("sig: target sell full_exit -> all held", sizing.resolve_target_sell_quant
 check("sig: target sell at/under target -> 0", sizing.resolve_target_sell_quantity(10.0, 5.0, 40.0, 45.0), 0.0)
 check("sig: target sell never oversells", sizing.resolve_target_sell_quantity(10.0, 5.0, 1000.0, 0.0), 10.0)
 check("sig: target sell no quote -> 0", sizing.resolve_target_sell_quantity(10.0, 0.0, 60.0, 45.0), 0.0)
-# item 1 (trim->edge): with a band, trim only the excess over target+band (60-45-5=10 -> 2sh),
-# NOT the full excess over target (which would be 3sh). A name settles at the upper edge.
+# With a band, trim only the excess over target+band (60-45-5=10 -> 2sh), not the excess over
+# target (3sh): a name settles at the upper edge.
 check("sig: trim to band EDGE not exact target",
       sizing.resolve_target_sell_quantity(10.0, 5.0, 60.0, 45.0, upper_band_dollars=5.0), 2.0)
 check("sig: within band (target+band) -> no trim",
@@ -1504,7 +1462,7 @@ check("sig: full_exit ignores band (all held)",
       sizing.resolve_target_sell_quantity(10.0, 5.0, 60.0, 45.0, full_exit=True, upper_band_dollars=5.0), 10.0)
 check("sig: band=0 == classic trim-to-target (byte-identical)",
       sizing.resolve_target_sell_quantity(10.0, 5.0, 60.0, 45.0, upper_band_dollars=0.0), 3.0)
-# buy->target is unchanged: room_under_target with no band fills to the EXACT target
+# A buy with no band fills to the exact target.
 check("sig: buy fills to exact target (buy->target, no band)", sizing.room_under_target(45.0, 30.0), 15.0)
 
 # downside_deviation (lib/trend): the downside volatility of a return series
@@ -1514,7 +1472,7 @@ check("ptj: downside_deviation None on empty", _trend.downside_deviation([]), No
 check_true("ptj: downside_deviation positive when downside present",
            (_trend.downside_deviation([-0.02, 0.01, -0.03]) or 0) > 0)
 
-# F7 plan_adherence (pure) + ledger adherence round-trip
+# plan_adherence (pure) + ledger adherence round-trip
 from lib import memory as _mem  # noqa: E402
 check("ptj: adherence target_hit", _mem.plan_adherence({"stop_loss": 90, "target_price": 130}, 135), "target_hit")
 check("ptj: adherence stop_violated", _mem.plan_adherence({"stop_loss": 90, "target_price": 130}, 88), "stop_violated")
@@ -1536,8 +1494,8 @@ check("ptj: adherence persists + reads back via decisions_with_outcomes", _adrow
 # ============================================================================
 import tick as _tick  # noqa: E402
 
-# Atomic strategy-set: goal + ALL holdings land in one transaction (the piecewise
-# path could leave a partial book mid-crash -> the mass-liquidation above).
+# strategy-set is atomic: goal and all holdings in one transaction, so a crash cannot leave a
+# partial book.
 _led_atom = _tmp_ledger()
 _gid_atom = _led_atom.set_strategy_goal_with_holdings(
     goal={"created_at": "t", "target_return_pct": 15, "horizon_months": 12, "benchmark": "SGOV",
@@ -1589,8 +1547,8 @@ check_true("goal-track: regime present", _gt.get("regime") in ("AHEAD", "ON-TRAC
 check("goal-track: no active goal -> nothing recorded",
       _tick._run_goal_track(_cfg_goal(False), _tmp_ledger())["recorded"], False)
 
-# Gate-B F1: the OFF test seeds the IDENTICAL settled jump the ON test uses, so an empty
-# cash_flows is attributable to the flag being OFF — not to an absent/undetectable jump.
+# The OFF test seeds the IDENTICAL settled jump the ON test uses, so an empty cash_flows comes
+# from the flag being OFF, not from an absent jump.
 _led_off = _seed_jump_ledger(100.0, 1000.0, ("2026-01-05", 1010.0), ("2026-01-07", 990.0))
 _gt_off = _tick._run_goal_track(_cfg_goal(False), _led_off)
 check("flow: goal-track surfaces suspected flows even when auto OFF", _gt_off["n_suspected_flows"], 1)
@@ -1602,12 +1560,12 @@ check("flow: auto-capture ON writes the settled deposit", len(_led_on.cash_flows
 check("flow: auto_captured reported in goal-track output", len(_gt_on.get("auto_captured", [])), 1)
 _tick._run_goal_track(_cfg_goal(True), _led_on)
 check("flow: auto-capture idempotent across runs", len(_led_on.cash_flows()), 1)
-# Gate-B F-WALL-1: an UNSETTLED jump (no later baselines) is NOT auto-written even with the flag ON.
+# An UNSETTLED jump (no later baselines) is NOT auto-written even with the flag ON.
 _led_uns = _seed_jump_ledger(100.0, 1000.0)
 _tick._run_goal_track(_cfg_goal(True), _led_uns)
 check("flow: unsettled jump not auto-written (confirmation gate)", _led_uns.cash_flows(), [])
-# Gate-B F5: prove cfg.goal_flow_min_pct is actually threaded into the detector on the WRITE
-# path — DIFFERENTIAL: a +26% ($260) settled jump writes under min_pct=25 but not min_pct=50.
+# cfg.goal_flow_min_pct must reach the detector on the WRITE path: a +26% ($260) settled jump
+# writes under min_pct=25 but not min_pct=50.
 _led_lo = _seed_jump_ledger(1000.0, 1260.0, ("2026-01-05", 1270.0), ("2026-01-07", 1255.0))
 _tick._run_goal_track(_cfg_goal(True), _led_lo)
 check("flow: +26% jump auto-written at default min_pct=25", len(_led_lo.cash_flows()), 1)
@@ -1628,7 +1586,7 @@ check_true("flow-suggest: emits a ready flow-record command",
            _sug_out["commands"][0].startswith("tick.py flow-record --input"))
 check("flow-suggest: records NOTHING (read-only)", _led_cli.cash_flows(), [])
 
-# config: goal block parse — defaults (Gate-A) + F1 fail-safe + F2 strict gate.
+# config: goal block parse: defaults, fail-safe on a garbled value, strict boolean gate.
 _c_absent = load_config(_write_config(_cfg_goal_dict(None)))
 check("config: goal block absent -> auto OFF + defaults (25/30/2)",
       (_c_absent.goal_auto_capture_flows, _c_absent.goal_flow_min_pct,
@@ -1669,7 +1627,7 @@ check("uni: tradable_universe preserves declaration order (not sorted)",
       _uni.tradable_universe([{"ticker": "URA"}, {"ticker": "SMH"}, {"ticker": "ETHA"}], "SGOV"),
       ["URA", "SMH", "ETHA"])
 
-# --- named run locks (§14.2 runlock.py): one row per runner name ---
+# --- named run locks: one row per runner name ---
 import lib.runlock as _runlock  # noqa: E402
 
 _ledL = _tmp_ledger()
@@ -1725,7 +1683,7 @@ check("runlock: an unknown holder format is never dead (the TTL decides)",
       _runlock.holder_dead("garbage", this_boot="thisboot"), False)
 check_true("runlock: holder_id is <boot_id>:<pid>", _runlock.holder_id(42).endswith(":42"))
 
-# --- the offline healthcheck (§15.5): the new check list ---
+# --- the offline healthcheck check list ---
 import deploy.runner.healthcheck as _hc  # noqa: E402
 
 check("healthcheck: the offline check list (§15.5)", [n for n, _f in _hc.OFFLINE],
@@ -1778,7 +1736,7 @@ finally:
     _prompts.PROMPTS_DIR = _pdir_saved
     _prompts._read.cache_clear()
 
-# --- validate_book guard (§14.2 universe.py keeps validate_book + tradable_universe) ---
+# --- validate_book guard ---
 _negbook = [{"ticker": "AAA", "target_weight": 60, "band": 5, "status": "active", "sleeve": "Tech"},
             {"ticker": "BBB", "target_weight": 45, "band": 5, "status": "active", "sleeve": "Tech"},
             {"ticker": "SGOV", "target_weight": -5, "band": 0, "status": "active", "sleeve": "Cash"}]
@@ -1798,7 +1756,7 @@ check("validate_book: a band >= its weight is rejected",
 for _gone in ("validate_add", "apply_remove", "conserve_to_cash", "redistribute_to_cash", "apply_add"):
     check_true(f"universe: {_gone} is deleted (§14.2)", not hasattr(_uni, _gone))
 
-# === F1 lib.trend long-horizon guideposts (pure math) =======================
+# === lib.trend long-horizon guideposts (pure math) =========================
 import numpy as _np
 
 def _line(n, slope=0.0, noise=0.0, base=100.0, seed=1):
@@ -1837,26 +1795,23 @@ check_true("trend: render has no ## subheadings", not any(l.startswith("## ") fo
 check("trend: None ADX -> RANGE", _tr.trend_regime(None, _tr.MAStats(None, None, None, None, None, None, None)), "RANGE")
 
 
-# === F1: structure-first trend_regime (the RANGE->UPTREND fix + H4/H5 guardrails) =====
-# The bug: a smooth multi-quarter uptrend in a normal pullback runs a MODERATE ADX (15-25)
-# and/or a temporarily-negative 50d slope, so the OLD ADX-first classifier stamped it RANGE
-# — and the HORIZON prompt made RANGE ineligible for a bullish rating. struct_up now reads
-# long-horizon STRUCTURE first (above a rising 200d + golden cross + positive 12-1), ADX second.
+# === structure-first trend_regime ===============================================
+# struct_up reads long-horizon STRUCTURE first (above a rising 200d, golden cross, positive
+# 12-1), ADX second, so a smooth uptrend in a pullback is not RANGE.
 _rg = _tr.trend_regime
 def _ma_fix(above, gc, s50, s200, off):
     return _tr.MAStats(100.0, 90.0, s50, s200, above, gc, off)
 
-# BINDING PROOF: adx=19 (< REGIME_RANGE_ADX=20) — under the OLD `adx<20 -> RANGE` gate this was
-# forced RANGE; the ONLY path to UPTREND now is the new structure-first branch running FIRST.
+# adx=19 (< REGIME_RANGE_ADX=20): only the structure-first branch can give UPTREND.
 check("trend F1: SMH pullback adx19 -> UPTREND (old gate forced RANGE)",
       _rg(19.0, _ma_fix(0.05, True, -0.01, 0.10, 0.12), mom_12_1=0.58, plus_di=39, minus_di=39), "UPTREND")
-# 50d-slope veto case: adx 22 (>=20) but negative 50d slope -> OLD `up` failed -> RANGE; now UPTREND.
+# adx 22 with a negative 50d slope is still UPTREND on structure.
 check("trend F1: pullback 50d-veto adx22 -> UPTREND (was RANGE)",
       _rg(22.0, _ma_fix(0.03, True, -0.02, 0.11, 0.13), mom_12_1=0.60, plus_di=40, minus_di=41), "UPTREND")
-# H4 GUARDRAIL: a distributing top (DI- dominant AND >15% off the 52w high) is NOT a clean uptrend.
+# GUARDRAIL: a distributing top (DI- dominant AND >15% off the 52w high) is NOT a clean uptrend.
 check("trend F1/H4: distributing top (DI- dom, deep) -> RANGE (not UPTREND)",
       _rg(23.0, _ma_fix(0.03, True, -0.02, 0.10, 0.22), mom_12_1=0.80, plus_di=21, minus_di=47), "RANGE")
-# GUARDRAIL: a rolled-over name (death cross, neg 12-1, falling+below 200d) stays DOWNTREND (L3: above<0).
+# GUARDRAIL: a rolled-over name (death cross, neg 12-1, falling+below 200d) stays DOWNTREND.
 check("trend F1: CEG death-cross -> DOWNTREND (guardrail; above_200d<0)",
       _rg(30.0, _ma_fix(-0.20, False, -0.05, -0.03, 0.30), mom_12_1=-0.16, plus_di=15, minus_di=40), "DOWNTREND")
 # young name (valid 200d but <253 rows so mom None) qualifies on structure alone (mom tolerant-None).
@@ -1871,17 +1826,16 @@ check("trend F1: falling 200d blocks struct_up -> RANGE",
 # genuine low-ADX chop (mixed 200d slope) stays RANGE.
 check("trend F1: low-adx chop -> RANGE",
       _rg(12.0, _ma_fix(0.01, True, 0.0, -0.001, 0.10), mom_12_1=0.02, plus_di=22, minus_di=21), "RANGE")
-# existing steep fixtures unchanged (regression).
+# the steep fixtures
 check("trend F1: steep uptrend still UPTREND", _up.trend_regime, "UPTREND")
 check("trend F1: steep downtrend still DOWNTREND", _down.trend_regime, "DOWNTREND")
 
-# === Data-health audit fixes (2026-07-13): pin the fetcher-channel repairs ========
-# BUG 5 — total_return is None when the series is too short for the horizon (the old
-# min(lookback+1,2) guard clamped to since-inception and mislabeled it as e.g. "3y").
+# === short series in the fetchers ================================================
+# total_return is None when the series is too short for the horizon.
 check("dh: total_return None below horizon", _tr.total_return([100.0 + i for i in range(50)], 252), None)
 check_true("dh: total_return computes when covered", _tr.total_return([100.0 + i for i in range(300)], 252) is not None)
-# BUGs 5+7 — a thin/young name: long horizons + annualized ratios render None (n/a),
-# NOT fabricated identical 6m=1y=2y=3y values / noise ratios on a tiny sample.
+# A thin/young name: long horizons + annualized ratios render None (n/a), NOT fabricated
+# identical 6m=1y=2y=3y values / noise ratios on a tiny sample.
 _thin_b = _tr.trend_metrics(_line(42, slope=0.2, base=100.0))
 check("dh: thin ret_3y None", _thin_b.ret_3y, None)
 check("dh: thin ret_1y None", _thin_b.ret_1y, None)
@@ -1889,18 +1843,16 @@ check("dh: thin Sharpe None (min-N gate)", _thin_b.sharpe, None)
 check("dh: thin Calmar None (min-N gate)", _thin_b.calmar, None)
 check_true("dh: mature Sharpe present (300 rows)", _up.sharpe is not None)
 check_true("dh: mature ret_1y present (300 rows)", _up.ret_1y is not None)
-# BUG 6 — coverage label derived from N, never a hard-coded ~3y on short history.
+# The coverage label is derived from N, never a hard-coded ~3y on short history.
 _thin_hdr = _tr.render_trend_report(_thin_b).splitlines()[0]
 check_true("dh: thin coverage not ~3y", "~3y" not in _thin_hdr)
 check_true("dh: thin coverage shows mo/rows", ("mo)" in _thin_hdr) or ("rows)" in _thin_hdr))
 check_true("dh: mature coverage shows ~Ny", "y)" in _tr.render_trend_report(_up).splitlines()[0])
 
 
-# === Fetcher data-integrity fixes (2026-08-01), the kept part ========================
-# F1: load_ohlcv once anchored its OHLCV window to TODAY instead of curr_date, so a dated
-# run got a SHORT frame. stockstats rolls with min_periods=1, so that short mean came back
-# labelled `close_200_sma`. The cache key omitted curr_date, so the answer also depended on
-# the day you asked. get_technicals (§14.2) reads load_ohlcv; these cases pin the fix.
+# === load_ohlcv data integrity ====================================================
+# The window must end at curr_date: stockstats rolls with min_periods=1, so a short frame
+# would come back labelled `close_200_sma`. get_technicals reads load_ohlcv.
 import shutil as _fsh  # noqa: E402
 import datetime as _fdt  # noqa: E402
 import numpy as _fnp  # noqa: E402
@@ -1910,9 +1862,8 @@ import lib.dataflows.config as _dfcfg  # noqa: E402
 from stockstats import wrap as _fwrap  # noqa: E402
 from lib.dataflows.errors import DataUnavailableError as _fDUE  # noqa: E402
 
-# --- F1c: min_periods_for — a literal table over the CLOSED live indicator set.
-# (Measured: a 5-bar frame returns a confident number for ALL 11, so a name-parsing
-# heuristic would have masked only 3.)
+# --- min_periods_for: a literal table over the CLOSED live indicator set.
+# A short frame returns a confident number for all of them, so name parsing is not enough.
 for _fname, _fwant in [("close_200_sma", 200), ("close_50_sma", 50), ("close_10_ema", 10),
                        ("rsi", 14), ("atr", 14), ("boll", 20), ("boll_ub", 20),
                        ("boll_lb", 20), ("macd", 26), ("macds", 34), ("macdh", 34)]:
@@ -1933,8 +1884,7 @@ def _fsynth(n, start_price=100.0, drift=0.5):
                            "Close": _c, "Volume": 1_000_000})
 
 
-# --- F1c: a frame SHORTER than the indicator's window yields NaN, not a short mean.
-# RED BEFORE FIX: stockstats returned 139.0 — the 157-bar mean — as the "200-day SMA".
+# --- a frame SHORTER than the indicator's window yields NaN, not a short mean.
 _fshort = _fwrap(_fsynth(157).copy())
 check_true("fetch: close_200_sma NaN on a 157-bar frame",
            _fpd.isna(_ssu.indicator_at(_fshort, "close_200_sma")))
@@ -1946,7 +1896,7 @@ check("fetch: close_200_sma value on 400 bars",
       round(float(_ssu.indicator_at(_flong, "close_200_sma")), 4),
       round(float(_fsynth(400)["Close"].tail(200).mean()), 4))
 
-# --- F1a/F1b: the download window + cache key anchor to curr_date, not to today.
+# --- the download window + cache key anchor to curr_date, not to today.
 # The temp-dir swap is MANDATORY: data_cache_dir is the relative "state/cache" and
 # run_e2e.sh cds to the repo root, so an unisolated call writes into the real repo.
 _fcache = tempfile.mkdtemp(prefix="quiver-test-cache-")
@@ -1963,9 +1913,9 @@ def _ffake_download(symbol, start=None, end=None, **kw):
 
 
 def _flast_dl():
-    """Last recorded download, or a blank record. A missing call is itself a FAILURE mode
-    (a stale cache key serving the wrong window), so it must fail a check — never abort the
-    file with an IndexError and take every later check down with it."""
+    """Last recorded download, or a blank record, so a missing call fails a check instead of
+    aborting the file.
+    """
     return _fdl[-1] if _fdl else {"symbol": None, "start": None, "end": None}
 
 
@@ -1974,9 +1924,7 @@ _ssu.yf.download = _ffake_download
 try:
     _ftoday = _fpd.Timestamp.today().normalize()
     _ftoday_s = _ftoday.strftime("%Y-%m-%d")
-    # (a) LIVE INVARIANCE (a PIN, green either way by construction): when
-    # to_datetime(curr_date).normalize() == Timestamp.today().normalize(), the requested
-    # window must be byte-identical to the old today-anchored one.
+    # (a) a curr_date of today gives the today-anchored window.
     _fdl.clear()
     _ssu.load_ohlcv("TESTX", _ftoday_s)
     check("fetch: live download called once", len(_fdl), 1)
@@ -1984,7 +1932,7 @@ try:
           (_fpd.Timestamp.today() - _fpd.DateOffset(years=5)).strftime("%Y-%m-%d"))
     check("fetch: live end == old today-anchored end", _flast_dl()["end"], _ftoday_s)
 
-    # (b) RED-FIRST: a HISTORICAL curr_date anchors the window to curr_date.
+    # (b) a HISTORICAL curr_date anchors the window to curr_date.
     _fdl.clear()
     _fhist = _ssu.load_ohlcv("TESTX", "2022-03-01")
     check("fetch: historical download called once", len(_fdl), 1)
@@ -1993,21 +1941,17 @@ try:
           _flast_dl()["end"], "2022-03-02")
     check("fetch: historical frame ends at curr_date",
           str(_fhist["Date"].max().date()), "2022-03-01")
-    # The headline defect: today this frame is 147 bars, far short of the 200 the SMA claims.
+    # The frame must hold a full window for the 200-day SMA.
     check_true("fetch: historical frame has a FULL window (>=1000 bars, was 147)",
                len(_fhist) >= 1000)
 
-    # (c) RED-FIRST: the cache key differs per curr_date, so the historical run cannot be
-    # served the live run's file (that is the month-to-month reproducibility defect).
+    # (c) the cache key differs per curr_date, so a historical run is never served the live run's
+    # file.
     check("fetch: two curr_dates -> two distinct cache files", len(os.listdir(_fcache)), 2)
 
-    # (d) curr_date one day back: the start shifts by a day (asserted, not discovered).
-    # The live caller passes an ET date while Timestamp.today() is the process-local clock,
-    # so after 20:00 ET they disagree by one day — this pins that consequence.
-    # NOTE the distinct symbol. On a LEAP DAY, pd.DateOffset(years=5) clamps both 02-29 and
-    # 02-28 to the same 02-28, and `end` clamps to today for both — so under one symbol this
-    # probe's cache filename would equal (a)'s, hit the cache, never call the stub, and the
-    # suite would go red every Feb 29 for a reason unrelated to that day's change.
+    # (d) curr_date one day back shifts the start by a day (the live caller passes an ET date,
+    # Timestamp.today() is process-local). The distinct symbol keeps this probe off (a)'s cache
+    # file on a leap day.
     _fdl.clear()
     _fyest = (_ftoday - _fpd.Timedelta(days=1))
     _ssu.load_ohlcv("TESTY", _fyest.strftime("%Y-%m-%d"))
@@ -2015,17 +1959,12 @@ try:
           (_fyest - _fpd.DateOffset(years=5)).strftime("%Y-%m-%d"))
     check("fetch: yesterday end clamps to today (never the future)", _flast_dl()["end"], _ftoday_s)
 
-    # (e) an empty curr_date must RAISE, not rot into a NaT strftime accident.
+    # (e) an empty curr_date must RAISE.
     check_raises("fetch: load_ohlcv(None) raises", lambda: _ssu.load_ohlcv("TESTX", None),
                  ValueError)
 
-    # (f) AN EMPTY DOWNLOAD MUST NEVER BE CACHED.
-    # yfinance swallows ANY per-ticker network error into an empty frame (multi.py: the
-    # except branch stores utils.empty_df()), so a blip returns 0 rows rather than raising,
-    # and yf_retry only covers YFRateLimitError. Persisting that empty frame used to be
-    # survivable because the cache key rolled with the wall clock and self-healed the next
-    # day — but a curr_date-anchored key for a PAST date never rolls, so a single blip would
-    # poison that (symbol, curr_date) permanently. Validate before publishing.
+    # (f) AN EMPTY DOWNLOAD MUST NEVER BE CACHED: yfinance turns a network error into an empty
+    # frame, and a past curr_date's cache key never rolls, so one blip would poison it for good.
     _fdl.clear()
     _fempty_calls = []
 
@@ -2058,7 +1997,7 @@ finally:
 check("fetch: cache dir restored", _dfcfg.get_config()["data_cache_dir"], _forig_cache)
 
 
-# --- F2: the flat (yf.Search) shape carries providerPublishTime, a Unix epoch int.
+# --- the flat (yf.Search) shape carries providerPublishTime, a Unix epoch int.
 import lib.dataflows.yfinance_news as _ynm  # noqa: E402
 
 _fepoch = 1785418357
@@ -2069,7 +2008,7 @@ for _fbad in ({}, {"providerPublishTime": None}, {"providerPublishTime": 0},
               {"providerPublishTime": "nope"}, {"providerPublishTime": float("nan")}):
     check(f"fetch: flat pub_date None on {_fbad}",
           _ynm._extract_article_data(_fbad)["pub_date"], None)
-# The NESTED shape is what yf.Ticker.get_news() returns — F2 leaves it as it was.
+# The NESTED shape is what yf.Ticker.get_news() returns.
 check("fetch: nested pub_date still parsed from pubDate ISO",
       _ynm._extract_article_data({"content": {"title": "N", "pubDate": "2026-07-10T12:00:00Z"}})["pub_date"],
       _fdt.datetime(2026, 7, 10, 12, 0, tzinfo=_fdt.timezone.utc))
@@ -2088,12 +2027,12 @@ def _fno_ticker_news(ticker, count):
     return []
 
 
-# §14.2: fetch_news_items replaces get_news_yfinance and get_global_news_yfinance. It has no
-# curr_date and no look-ahead guard: lib/desk/news.py applies its own 7-day window.
+# fetch_news_items has no curr_date or look-ahead guard: lib/desk/news.py applies its own
+# 7-day window.
 for _gone in ("get_news_yfinance", "get_global_news_yfinance"):
     check_true(f"fetch: {_gone} is deleted (§14.2)", not hasattr(_ynm, _gone))
 
-# F2 on the row path: each flat epoch becomes an AWARE UTC pub_date on its row.
+# Each flat epoch becomes an AWARE UTC pub_date on its row.
 _fitems = _ynm.fetch_news_items("TESTX", 10, search_fn=_fsearch([
     {"title": "PAST HEADLINE", "publisher": "AP", "link": "l1", "providerPublishTime": _fts(2026, 7, 10)},
     {"title": "EVENING HEADLINE", "publisher": "AP", "link": "l2", "providerPublishTime": _fts(2026, 7, 14, 1)},
@@ -2106,7 +2045,7 @@ check("fetch: a 21:00 ET headline keeps its exact UTC instant (01:00Z next day)"
       _fdt.datetime(2026, 7, 14, 1, tzinfo=_fdt.timezone.utc))
 check("fetch: each row has the URL the desk needs", [r["link"] for r in _fitems], ["l1", "l2"])
 check("fetch: the row keys", set(_fitems[0]), {"title", "publisher", "link", "pub_date", "related_tickers"})
-# The boundary hours of the old guard: fetch_news_items returns each instant unchanged.
+# fetch_news_items returns each instant unchanged.
 for _flabel, _fargs in [("curr 12:00 ET", (2026, 7, 13, 16)), ("curr+1 09:30 ET", (2026, 7, 14, 13)),
                         ("curr+1 16:00 ET", (2026, 7, 14, 20)), ("curr+2 09:30 ET", (2026, 7, 15, 13))]:
     _fb = _ynm.fetch_news_items("TESTX", 10, search_fn=_fsearch([
@@ -2145,15 +2084,10 @@ check("fetch: the search fails, get_news answers -> its rows",
                        "canonicalUrl": {"url": "https://x/n"}, "provider": {"displayName": "AP"}}}])], ["NESTED"])
 
 
-# --- FACTOR ATTRIBUTION (lib/attribution.py) --------------------------------
-# A DIAGNOSTIC, never a gate. These cases pin the three properties that make the
-# difference between a usable estimator and a confident wrong number:
-#   (1) the HAC convention (no small-sample correction) -- against GOLDEN
-#       constants, so the check can never skip on a box without statsmodels;
-#   (2) refusal on degenerate input -- pinv silently returns a plausible answer
-#       on a rank-deficient design, so the rank check is load-bearing;
-#   (3) the residual-df floor -- below it a point estimate is still reported but
-#       every inference field is withheld.
+# --- factor attribution (lib/attribution.py): a diagnostic, never a gate -------------
+# Pins the HAC convention (no small-sample correction) against golden constants, refusal on a
+# rank-deficient design (pinv would answer anyway), and a residual-df floor below which every
+# inference field is withheld.
 import json as _json  # noqa: E402
 
 from lib import attribution as _attr  # noqa: E402
@@ -2262,7 +2196,7 @@ check("attribution: newey_west_lag(252) == 4", _attr.newey_west_lag(252), 4)
 check("attribution: newey_west_lag clamps to n-k-1 at tiny n", _attr.newey_west_lag(5, 2), 2)
 check("attribution: newey_west_lag(3,2) clamps to 0", _attr.newey_west_lag(3, 2), 0)
 
-# --- equity-series hygiene (the filters that were provably inert before) -----
+# --- equity-series hygiene -----------------------------------------------------
 _REAL_PTS = [("2026-05-30", 100.0), ("2026-06-01", 100.0), ("2026-06-02", 98.02884646),
              ("2026-06-03", 245.980825135), ("2026-06-04", 245.37762008),
              ("2026-06-05", 244.5615508), ("2026-06-08", 241.90108934),
@@ -2282,7 +2216,7 @@ _crash = [("d1", 200.0), ("d2", 100.0), ("d3", 98.0), ("d4", 101.0)]
 check("attribution: a real non-retracing drawdown is NOT dropped",
       _attr.find_spike_reverts(_crash), [])
 
-# Capture-window filter: a Saturday stamp and a 21:20 stamp are real rows today.
+# Capture-window filter: a Saturday stamp and a 21:20 stamp.
 _win = {d: d not in ("2026-05-30", "2026-07-06") for d, _ in _REAL_PTS}
 _kept_w, _drop_w = _attr.clean_equity_points(_REAL_PTS, in_window=_win)
 check_true("attribution: out-of-window captures (Saturday, 21:20) are dropped",
@@ -2303,16 +2237,14 @@ _r_f, _d_f = _attr.interval_returns([("a", 100.0), ("b", 101.0)], flows={"b": 50
 check("attribution: an interval containing a recorded cash flow is dropped, not adjusted",
       [(r["date"], r["reason"]) for r in _d_f], [("b", "recorded_cash_flow")])
 
-# The real unrecorded ~$148 deposit (98.03 -> 245.98, +150.9%) is a LEVEL SHIFT a
-# spike filter cannot catch, and at small n it single-handedly sets the slope.
+# An unrecorded deposit (98.03 -> 245.98) is a LEVEL SHIFT that a spike filter cannot catch,
+# and at small n it sets the slope.
 _r_j, _d_j = _attr.interval_returns([("2026-06-02", 98.02884646), ("2026-06-03", 245.980825135)])
 check("attribution: the unrecorded deposit-sized jump is REFUSED",
       [(r["date"], r["reason"]) for r in _d_j], [("2026-06-03", "suspected_unrecorded_flow")])
 check("attribution: refusing it leaves no return for that interval", _r_j, {})
 
-# ...and there is NO order-activity escape hatch. An equity order converts cash
-# into stock at equal value, so it cannot move TOTAL equity; whitelisting on order
-# days let this very deposit through the guard built to catch it.
+# No order-day exemption: an order cannot move TOTAL equity, so it cannot explain a jump.
 check_true("attribution: interval_returns takes no order-activity whitelist",
            "explained" not in __import__("inspect").signature(_attr.interval_returns).parameters)
 _r_o, _d_o = _attr.interval_returns(
@@ -2360,10 +2292,8 @@ check_true("attribution: unpriced weight is NOT renormalized away",
                - (60.0 / _bb2["weight_scale"]) * _bb2["per_name"]["AAA"]["beta"]) < 1e-9)
 check("attribution: total weight still reflects the real book", _bb2["total_weight_pct"], 70.0)
 
-# WEIGHT SCALE. A book quoted in percent (sums to 100) and one quoted in
-# fractions (sums to 1) must give the SAME beta. Getting this wrong multiplies the
-# answer by 100 -- a wrong number that still looks like a number. Found live: the
-# real book first reported beta_book = 149.76 instead of 1.4976.
+# WEIGHT SCALE. A book in percent (sums to 100) and one in fractions (sums to 1) must give
+# the SAME beta.
 _w_pct = {"AAA": 60.0, "BBB": 40.0}
 _w_frac = {"AAA": 0.6, "BBB": 0.4}
 check("attribution: percent-quoted book detected as scale 100",
@@ -2382,11 +2312,9 @@ check_true("attribution: an explicit weight_scale overrides detection",
            abs(_attr.book_beta(_w_pct, _rets_b, _mkt_b, weight_scale=1.0)["beta_book"]
                - 100.0 * _bb_pct["beta_book"]) < 1e-6)
 
-# DATE ALIGNMENT. Pairing a holding's returns to the market BY POSITION silently
-# regresses a late-listing or gappy name against the wrong days. Found live: a
-# synthetic name with a TRUE beta of 2.0 trading only the first 30 of 100 market
-# days reported 0.028. book_beta must REFUSE a length mismatch, and the caller
-# must pass a date-aligned per-ticker market series.
+# DATE ALIGNMENT. Pairing returns to the market BY POSITION regresses a late-listing name
+# against the wrong days: book_beta must refuse a length mismatch, and the caller passes a
+# date-aligned market series per ticker.
 _rng_al = __import__("numpy").random.default_rng(1)
 _mkt_al = list(_rng_al.normal(scale=0.01, size=100))
 _early = [2.0 * _mkt_al[i] for i in range(30)]   # exact beta 2.0, first 30 days only
@@ -2403,12 +2331,10 @@ check_true("attribution: every unpriced name carries a stated reason",
            all(t in _bb_bad["unpriced_reasons"] for t in _bb_bad["unpriced"]))
 
 
-# --- ISOLATION: attribution must not be reachable from the sizing path (§14.10) ------
+# --- ISOLATION: attribution must not be reachable from the sizing path ------
 check_true("attribution: lib/attribution.py is inside the wall roster (zero grants)",
            "lib/attribution.py" in _WALL_ROSTER and "lib/attribution.py" not in _WALL_GRANTS)
-# §14.10 says 8 grants. The code needs 10: lib/desk/agent.py and lib/universe.py add one
-# each, lib/sizing.py drops its dead grant, and lib/desk/brokerq.py (2026-11-09, the
-# Robinhood reads from the chat) adds one (see the _WALL_GRANTS comments).
+# The grant count is pinned, so a new grant must be a deliberate edit here too.
 check("attribution: _WALL_GRANTS has exactly 10 entries", len(_WALL_GRANTS), 10)
 check_true("attribution: reaches zero ungranted wall items",
            not _wall_violations((_REPO / "lib" / "attribution.py").read_text(encoding="utf-8"),
@@ -2421,17 +2347,13 @@ for _consumer in ("lib/sizing.py", "lib/memory.py", "lib/desk/proposals.py", "li
                and "attribution" not in _csrc)
 
 # --- benchmark measurement: the calendar anchor rule (lib/benchmark) ----------
-# The defect being pinned: outcomes.benchmark_return was priced off a SPY series
-# that stopped at 2026-07-02 while the position leg used 2026-07-06, understating
-# the market leg 2.2x (0.007521 vs the true 0.016314573). Every case below uses the
-# REAL dates and the REAL closes from that incident.
+# The market leg must end on the same session as the position leg. Dates and closes are real.
 from lib import benchmark as _bm  # noqa: E402
 
 _BM_CLOSES = {"2026-05-29": 754.5, "2026-06-08": 739.219971,
               "2026-07-02": 744.780029, "2026-07-06": 751.280029, "2026-07-09": 751.710022}
-# XNYS sessions across the window. 2026-05-30 is a Saturday and 2026-07-03 is the
-# observed July 4th holiday — both absent, which is exactly why a lag heuristic
-# cannot separate a legitimate gap from a truncated series.
+# XNYS sessions across the window (2026-07-03 is the July 4th holiday): the calendar, not a
+# lag heuristic, tells a holiday gap from a truncated series.
 _BM_SESSIONS = ["2026-05-29", "2026-06-08", "2026-07-02", "2026-07-06", "2026-07-07",
                 "2026-07-08", "2026-07-09"]
 
@@ -2439,20 +2361,18 @@ _bm_v, _bm_why = _bm.window_return(_BM_CLOSES, "2026-06-08", "2026-07-06", _BM_S
 check_true("benchmark: T1 true window 06-08->07-06 == 0.016314573",
            _bm_v is not None and abs(_bm_v - 0.016314572756584766) < 1e-9)
 
-# T2 — THE BUG. Series truncated before the end session: refuse, never substitute
-# the last close it happens to have (which would reproduce 0.007521 exactly).
+# Series truncated before the end session: refuse, never substitute its last close.
 _bm_trunc = {k: v for k, v in _BM_CLOSES.items() if k <= "2026-07-02"}
 _bm_v, _bm_why = _bm.window_return(_bm_trunc, "2026-06-08", "2026-07-06", _BM_SESSIONS)
 check("benchmark: T2 truncated series refuses rather than using a stale close", _bm_v, None)
 check_true("benchmark: T2 refusal names the missing session", "2026-07-06" in _bm_why)
 
-# T2b — INTERIOR gap. A series that resumes AFTER the target still refuses; the
-# straddle/lag formulations both pass this one, which is why the rule is calendar-exact.
+# An INTERIOR gap at the target refuses even when the series resumes after it.
 _bm_gap = {"2026-06-08": 739.219971, "2026-07-02": 744.780029, "2026-07-09": 751.710022}
 _bm_v, _ = _bm.window_return(_bm_gap, "2026-06-08", "2026-07-06", _BM_SESSIONS)
 check("benchmark: T2b interior gap {07-02,07-09} refuses for 07-06", _bm_v, None)
 
-# T2c — alignment + degenerate inputs.
+# alignment + degenerate inputs.
 _bm_v, _ = _bm.window_return(_BM_CLOSES, "2026-05-30", "2026-06-08", _BM_SESSIONS)
 check_true("benchmark: T2c Saturday trade_date 05-30 anchors back to Fri 05-29",
            _bm_v is not None and abs(_bm_v - (739.219971 - 754.5) / 754.5) < 1e-12)
@@ -2467,10 +2387,8 @@ check("benchmark: T2c empty series refuses",
       _bm.window_return({}, "2026-06-08", "2026-07-06", _BM_SESSIONS)[0], None)
 check("benchmark: T2c no session on or before the target refuses",
       _bm.window_return(_BM_CLOSES, "2020-01-01", "2026-07-06", _BM_SESSIONS)[0], None)
-# T2d — COVERAGE. A calendar that stops before the target must refuse, not fall back to
-# its own last session. Without this the anchor collapses onto the series' last close and
-# the tail guard dies — which is how the shipped producer (which bounded the calendar by
-# max(series)) silently reproduced the 0.007521 incident value end-to-end.
+# COVERAGE. A calendar that stops before the target must refuse, not fall back to its own
+# last session.
 _bm_short = [s for s in _BM_SESSIONS if s <= "2026-07-02"]
 _bm_v, _bm_why = _bm.window_return(_BM_CLOSES, "2026-06-08", "2026-07-06", _bm_short)
 check("benchmark: T2d a calendar ending before the target refuses on coverage", _bm_v, None)
@@ -2485,8 +2403,8 @@ check("benchmark: T2c NaN close refuses",
       _bm.window_return({**_BM_CLOSES, "2026-07-06": float("nan")}, "2026-06-08", "2026-07-06",
                         _BM_SESSIONS)[0], None)
 
-# T3 — the narrow writer must NOT behave like record_outcome (INSERT OR REPLACE over
-# ten columns). Sentinels on the columns a naive backfill would silently blank.
+# The narrow writer must NOT behave like record_outcome (INSERT OR REPLACE over ten columns):
+# sentinels on the columns it would blank.
 _bml = _tmp_ledger()
 _bmd = _bml.record_decision(trade_date="2026-06-08", ticker="SPYX", run_id="r", signal="Buy",
                             intent="buy", decided_at="2026-06-08T10:00:00-04:00",
@@ -2514,9 +2432,7 @@ check("benchmark: T3 clearing to NULL works (a refusal must not preserve a bad v
 check("benchmark: T3 unknown decision_id updates nothing",
       _bml.update_outcome_benchmark(999999, 0.1, 0.1), 0)
 
-# T19 — the untrusted CLI must not be able to reach the trust seam. If a future flag
-# exposed `trust_input_benchmark` on the reflect subparser, the caller-supplied
-# benchmark path reopens silently and every other test here stays green.
+# The untrusted reflect CLI must not expose `trust_input_benchmark`.
 _tick_src = (_REPO / "tick.py").read_text(encoding="utf-8")
 # Match BOTH spellings: argparse maps "--trust-input-benchmark" to the dest
 # `trust_input_benchmark`, so scanning only the underscore form would miss the

@@ -3,7 +3,7 @@
 ``config.yaml`` (``risk:`` and ``desk:``) and ``strategy.yaml`` (``risk_policy``) give the
 start values. ``desk-seed`` writes them into ``desk_settings``. After that a confirmed
 ``set_risk`` proposal changes a row, and this module validates every value against its
-§10.3 range both when the desk proposes it and when the tap applies it.
+range, both when the desk proposes it and when the tap applies it.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ class SettingError(ValueError):
 
 def validate(key: str, value):
     """Return the value as stored (float, int, or None for cash_floor_pct). Raise
-    ``SettingError`` for an unknown key or a value outside the §10.3 range."""
+    ``SettingError`` for an unknown key or a value outside its range."""
     if key not in RANGES:
         raise SettingError(f"unknown setting '{key}'; settings are: {', '.join(KEYS)}")
     if value is None:
@@ -64,7 +64,7 @@ def validate(key: str, value):
 
 
 def start_values(cfg) -> dict:
-    """The §10.3 start value of each key, from config.yaml and strategy.yaml."""
+    """The start value of each key, from config.yaml and strategy.yaml."""
     rp = {}
     if getattr(cfg, "strategy", None) is not None:
         rp = dict(getattr(cfg.strategy, "risk_policy", {}) or {})
@@ -110,7 +110,7 @@ def write(conn, key: str, value, now: str, proposal_id: Optional[int] = None) ->
 
 
 def seed(conn, cfg, now: str) -> int:
-    """Write each absent key with its start value (``desk-seed`` step 5). Returns the
+    """Write each absent key with its start value. Returns the
     number of rows written. A present key keeps its value."""
     n = 0
     for key, value in start_values(cfg).items():

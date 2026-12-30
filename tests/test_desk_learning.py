@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""The learning loop (plan §6.5): ``lib/desk/learning.py`` and its seams in the tools, the
-worker, the bridge, the monitor and ``tick.py learn-grade``. The home suite of the
-learning guardrails.
+"""The learning loop: ``lib/desk/learning.py`` and its seams in the tools, the worker, the
+bridge, the monitor and ``tick.py learn-grade``.
 
-The calendar comes from the real producer (``lib.market.sessions_between``). Each price
-series holds one close per real session, the shape ``tick._learn_history`` emits. No case
-reads the network or starts the Claude CLI: a scripted runner plays the reflect model and
-calls the real tools through ``tools.call``.
+Each price series holds one close per real session (``lib.market.sessions_between``), the shape
+``tick._learn_history`` emits. No case reads the network or starts the Claude CLI: a scripted
+runner plays the reflect model and calls the real tools through ``tools.call``.
 """
 
 from __future__ import annotations
@@ -595,7 +593,7 @@ def case_cards():
              {"taken": (2, 1.0), "refused": (1, 1.0)})
 
 
-# --- 9. the track record leaves out the old bot ---------------------------------------
+# --- 9. the track record holds the desk's trades only ---------------------------------
 
 def case_track_record():
     with temp_root() as root:

@@ -1,9 +1,8 @@
 # Quiver Desk — GCP (Compute Engine) infrastructure.
-# One hardened box (var.machine_type, e2-medium) running the desk services; secrets in Secret
-# Manager; Cloud Logging metrics -> Monitoring alert policies -> email; no public inbound (admin
-# via IAP-tunneled SSH). The box has NO desktop: the Robinhood OAuth runs over SSH
-# (deploy/gcp/rh-reauth.sh) and every Claude process logs in with a subscription token. Secret
-# VALUES are created out-of-band (bootstrap-gcp.sh) so they never enter tfstate.
+# One hardened box (var.machine_type) running the desk services; secrets in Secret Manager;
+# Cloud Logging metrics -> Monitoring alert policies -> email; no public inbound (admin via
+# IAP-tunneled SSH). Secret VALUES are created out-of-band (bootstrap-gcp.sh) so they never
+# enter tfstate.
 
 terraform {
   required_version = ">= 1.5"
@@ -31,15 +30,15 @@ resource "google_service_account" "quiver" {
 
 locals {
   # Secrets the box reads (created out-of-band by bootstrap-gcp.sh). Per-secret accessor
-  # grants = least privilege (the SA can read ONLY these, not every secret in the project).
-  # An unlisted required secret returns 403, and setup.sh stops with FATAL after about 60 s.
-  # for_each requires each secret to exist. CLAUDE_CODE_OAUTH_TOKEN is the one-year
-  # subscription token from `claude setup-token`. TELEGRAM_ALERT_CHAT_IDS is optional and is
-  # not listed. To read it from Secret Manager, create it, add it here, and re-apply.
+  # grants: the SA can read ONLY these. An unlisted required secret returns 403, and setup.sh
+  # stops with FATAL after about 60 s. for_each requires each secret to exist.
+  # CLAUDE_CODE_OAUTH_TOKEN is the one-year token from `claude setup-token`.
+  # TELEGRAM_ALERT_CHAT_IDS is optional and not listed: to read it from Secret Manager,
+  # create it, add it here, and re-apply.
   secrets = [
     "RH_ACCOUNT_NUMBER", "STRATEGY_YAML", "CLAUDE_CODE_OAUTH_TOKEN",
     "TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_CHAT_IDS", "SEC_USER_AGENT", "ALPHA_VANTAGE_API_KEY",
-    # Rollback window only. Remove at §15.6 S23.
+    # Retired keys, kept for a rollback. Nothing reads them.
     "OPENROUTER_API_KEY", "GLM_API_KEY", "DEEPSEEK_API_KEY", "RESEND_API_KEY", "RESEND_FROM", "NOTIFY_TO",
   ]
 }
@@ -119,7 +118,7 @@ resource "google_compute_instance" "quiver" {
     scopes = ["cloud-platform"] # actual perms gated by the IAM roles above
   }
 
-  # GCE auto-restarts on crash + live-migrates on host maintenance — the auto-recovery analog.
+  # Auto-restart on crash; live-migrate on host maintenance.
   scheduling {
     automatic_restart   = true
     on_host_maintenance = "MIGRATE"
@@ -151,17 +150,14 @@ resource "google_compute_instance" "quiver" {
 
   tags = ["quiver"]
 
-  # SAFETY for a LIVE, stateful box (holds the ledger + the on-box Robinhood OAuth +
-  # claude/MCP login — none of which survive a recreate):
-  #   - prevent_destroy: terraform ERRORS rather than ever destroying/replacing this
-  #     instance. A real recreate must be deliberate (temporarily remove this).
-  #   - ignore_changes[image]: the boot image comes from the ubuntu-2404-lts-amd64 FAMILY
-  #     data source, which resolves to *latest*. Without this, every new Ubuntu image GCP
-  #     publishes flips data.google_compute_image.ubuntu.self_link and FORCES a replace on
-  #     the next apply (the 2026-06 GLM-deploy near-miss: v20260517 -> v20260615). Pinning
-  #     the running image here keeps the family for fresh provisions while protecting THIS box.
-  #   - ignore_changes[shielded_instance_config]: GCP fills in default shielded-VM settings
-  #     the config doesn't declare; ignore them so they never read as drift / force a replace.
+  # SAFETY for a LIVE, stateful box: it holds the ledger and the on-box Robinhood and Claude
+  # logins, none of which survive a recreate.
+  #   - prevent_destroy: terraform ERRORS rather than destroy or replace this instance. For a
+  #     deliberate recreate, remove it temporarily.
+  #   - ignore_changes[image]: the image family resolves to *latest*, so each new Ubuntu image
+  #     would otherwise FORCE a replace on the next apply.
+  #   - ignore_changes[shielded_instance_config]: GCP fills in defaults the config doesn't
+  #     declare, which would read as drift and force a replace.
   lifecycle {
     prevent_destroy = true
     ignore_changes = [
@@ -170,9 +166,8 @@ resource "google_compute_instance" "quiver" {
     ]
   }
 
-  # The box reads its secrets + writes logs/metrics the instant it boots, so the IAM grants
-  # MUST exist first. depends_on removes the create-order race; the fetch() retry in setup.sh
-  # covers the residual eventual-consistency propagation lag.
+  # The box reads secrets and writes logs/metrics as it boots, so the IAM grants MUST exist
+  # first. The fetch() retry in setup.sh covers the remaining propagation lag.
   depends_on = [
     google_secret_manager_secret_iam_member.accessor,
     google_project_iam_member.log_writer,

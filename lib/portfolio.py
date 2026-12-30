@@ -1,19 +1,16 @@
 """Pure portfolio-construction math: target weights -> per-ticker intents.
 
-No I/O, no broker, no LLM. Turns target weights + current positions + equity
-into per-ticker target dollars, drift, dead-band no-trade decisions, and
-rebalance intents (buy / trim / exit / hold), LONG-ONLY by construction.
+No I/O, no broker, no LLM. Turns target weights + current positions + equity into per-ticker
+target dollars, drift, dead-band no-trade decisions and rebalance intents (buy / trim / exit /
+hold), LONG-ONLY by construction.
 
-Two deliberate behaviors, both from the plan's decisions:
-  * The cash sleeve (SGOV) is the RESIDUAL — it is held as uninvested buying
-    power, never bought/trimmed like an engine name (decision D3).
-  * A non-quotable ticker (spot crypto, no equities-MCP quote) is flagged and
-    SKIPPED from the executable book; its weight stays in cash (decision D7).
+  * The cash sleeve is the RESIDUAL: held as uninvested buying power, never bought or trimmed
+    like an engine name.
+  * A non-quotable ticker (spot crypto) is flagged and SKIPPED; its weight stays in cash.
 
-This module is on the SIZING side of the decision wall: like lib.sizing it never
-imports the broker. The share conversion for a trim happens once, in
-lib.sizing.resolve_target_sell_quantity, when ``proposals.build_trade`` sizes a leg;
-this module works in DOLLARS so there is no duplicated math.
+This module is on the SIZING side of the decision wall: like lib.sizing it never imports the
+broker. It works in DOLLARS; the share conversion for a trim happens once, in
+lib.sizing.resolve_target_sell_quantity.
 """
 
 from __future__ import annotations
@@ -75,14 +72,10 @@ def rebalance_intent(
 def resolve_band_pct(per_name_band: float, weight_pct: float, default_band_pct: float) -> float:
     """The effective no-trade dead-band for one holding, in weight points.
 
-    Uses the per-name band when set (>0), else falls back to the config
-    ``default_band_pct`` (so a row with no band is NOT churned on any drift), and
-    caps the result at ``weight*0.5`` — UNCONDITIONALLY — so the band stays strictly
-    inside the target weight (the b < w invariant conviction sizing relies on). At
-    weight 0 this yields band 0, so a name the book targets at 0% (e.g. a conviction-
-    zeroed but still-``active`` holding) is trimmed to EXACTLY 0 and never stranded at
-    the band width by the trim-to-edge sizing. A genuinely exiting/removed name
-    full-exits in ``rebalance_intent`` regardless of the band.
+    The per-name band when set (>0), else ``default_band_pct``; always capped at
+    ``weight*0.5`` so the band stays inside the target weight. A weight of 0 gives band 0,
+    so a name targeted at 0% is trimmed to EXACTLY 0. An exiting or removed name
+    full-exits in ``rebalance_intent`` whatever the band.
     """
     band = float(per_name_band or 0.0)
     if band <= 0.0:
@@ -130,7 +123,7 @@ def construct_target_book(
             "target_dollars": round(target_dollars, 2),
         }
         if ticker == cash:
-            # Cash is the residual ballast — never bought/trimmed like an engine name.
+            # Cash is the residual: never bought or trimmed like an engine name.
             row.update(intent="cash_residual", delta_dollars=0.0,
                        drift_pct=0.0, note="cash held as residual buying power")
         elif not quotable:

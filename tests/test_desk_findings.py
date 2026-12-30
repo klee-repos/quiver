@@ -1,8 +1,7 @@
-"""test_desk_findings: the §6.3 exact-quote check on real ``10q_q2`` sections.
+"""test_desk_findings: the exact-quote check of record_finding on real ``10q_q2`` sections.
 
-The sections come from ``lib.desk.sections`` (``html_to_text`` + ``split_sections``) and go
-into the ledger through ``store.store_document``, as the ingest does. Every quote is real
-text from the fixture; a test only retypes it (quotes, dashes, spaces) or changes one word.
+The sections go through ``lib.desk.sections`` and ``store.store_document``, as the ingest does.
+Every quote is real fixture text; a test only retypes it (quotes, dashes, spaces) or changes one word.
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ PAGE = "within the memory and silicon markets and reduce overall lead times"
 
 
 def raw_text() -> str:
-    """The fixture as plain BeautifulSoup text, page lines kept (the control for G3)."""
+    """The fixture as plain BeautifulSoup text, page lines kept (the control for page_break)."""
     import warnings
     from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
     with warnings.catch_warnings():
@@ -135,7 +134,7 @@ with temp_root() as root:
         r.raises("refuse: an empty claim", lambda: add(c, md, GROSS, claim=" "), FindingError, "claim")
         r.eq("refuse: still only 2 rows", count(c), 2)
 
-# --- page_break (G3) ---------------------------------------------------------------
+# --- page_break --------------------------------------------------------------------
 with temp_root() as root:
     with root.led().connect() as c:
         docs = store_sections(c)

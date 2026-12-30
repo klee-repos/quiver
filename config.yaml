@@ -2,9 +2,9 @@ schema: 1
 
 # Quiver Desk settings. This file carries NO secrets: RH_ACCOUNT_NUMBER, the Telegram keys,
 # SEC_USER_AGENT and ALPHA_VANTAGE_API_KEY live in .env (laptop) or /etc/quiver/quiver.env (box).
-# Nothing here places an order. Every order needs the owner's Telegram tap (docs/DESK_PLAN.md §0).
-# The book (names, target weights, bands) lives in the ledger. `tick.py desk-seed` reads
-# strategy.yaml once at the cutover; after that only a confirmed proposal changes the book.
+# Nothing here places an order. Every order needs the owner's approval in Telegram (a tap or a
+# typed yes). The book (names, target weights, bands) lives in the ledger: `tick.py desk-seed`
+# reads strategy.yaml once, and after that only the owner changes the book.
 
 kill_switch_file: "KILL"               # `touch KILL` stops every execution; `rm KILL` resumes
 
@@ -24,7 +24,7 @@ order:
   time_in_force: "gfd"
   market_hours: "regular_hours"        # fractional and dollar orders fill only in regular hours
 
-# --- Desk start values (plan §10.3) -----------------------------------------
+# --- Desk start values ------------------------------------------------------
 desk:
   requote_tolerance_pct: 1.5           # a tap re-quotes; a move over this sends new numbers
   held_requote_tolerance_pct: 8        # an order held to the open: a move over this sends new numbers

@@ -18,8 +18,7 @@ Metrics (each auditable, with N):
   - MA structure: 50/200 SMA slope + golden/death-cross state, % above 200d,
     % off 52w high
   - trend_regime: ONE deterministic label (UPTREND/DOWNTREND/RANGE/BREAKOUT)
-    derived from ADX + MA-slope + 200d position (named ``trend_regime`` to NOT
-    shadow the macro ``regime_label`` in lib.strategy / lib.goal)
+    derived from ADX + MA-slope + 200d position
 """
 
 from __future__ import annotations
@@ -41,12 +40,8 @@ def _returns(prices: Sequence[float]) -> List[float]:
 
 
 def total_return(prices: Sequence[float], lookback_days: int) -> Optional[float]:
-    """Return over the last `lookback_days` rows, or None when the series is too SHORT
-    to cover the horizon. The old guard `min(lookback_days+1, 2)` was always 2, so a
-    thin series never returned None — it clamped `i` to 0 and reported the
-    SINCE-INCEPTION return mislabeled as (e.g.) a 3-year return, making 6m=1y=2y=3y
-    identical on young names. Mirror momentum_12_1: need a real bar `lookback_days`
-    rows back."""
+    """Return over the last `lookback_days` rows, or None when the series is too short to
+    cover the horizon (never a since-inception return under a longer horizon's name)."""
     p = [float(x) for x in prices if x and x == x]
     if len(p) < lookback_days + 1:
         return None
@@ -347,35 +342,26 @@ def ma_stats(prices: Sequence[float]) -> MAStats:
 ADX_VERY_STRONG = 35.0
 REGIME_RANGE_ADX = 20.0  # below this = range/no trend
 MIN_ANNUALIZED_ROWS = 60  # min daily returns before annualized ratios are meaningful (~3mo)
-# >this far off the 52w high WHILE DI- dominates (an active down-leg) disqualifies the
-# clean UPTREND label even if the lagging structure (200d/golden/12-1) is still positive
-# — a distributing top is not a grind-up (F1/H4). A shallower pullback still rides UPTREND.
+# Farther than this off the 52w high while DI- dominates (an active down-leg) disqualifies
+# the structural UPTREND, even if the lagging 200d / golden cross / 12-1 are still positive.
 REGIME_DETERIORATION_OFF_HIGH = 0.15
 
 
 def trend_regime(adx: Optional[float], ma: MAStats, mom_12_1: Optional[float] = None,
                  plus_di: Optional[float] = None, minus_di: Optional[float] = None) -> str:
-    """ONE deterministic label (``trend_regime``, named to avoid shadowing the macro
-    regime_label). STRUCTURE-FIRST: a durable trend is defined by its long-horizon
-    STRUCTURE (price above a RISING 200d + golden cross + positive 12-1 momentum), NOT
-    by a high ADX. A smooth multi-quarter grind-up runs only a MODERATE 14-period ADX
-    (~15-25), so an ADX-first gate mislabels exactly the names a trend-follower rides
-    (this was the F1 bug: SMH at ADX ~20 with +110% 12-1 was stamped RANGE). ADX is
-    trend STRENGTH, evaluated SECOND as a fast-path fallback.
+    """ONE deterministic label (``trend_regime``). STRUCTURE-FIRST: long-horizon structure
+    (200d position and slope, golden cross, 12-1 momentum) decides before ADX, because a
+    smooth grind-up runs only a moderate 14-period ADX.
 
     Order:
       1. adx is None -> RANGE (insufficient data; also guards the None comparisons below).
-      2. struct_up / struct_down: long-horizon directional STRUCTURE, ADX-independent.
-         A temporarily-negative 50d slope (a pullback) does NOT disqualify a name above a
-         rising 200d. GUARDRAILS: struct_up needs a RISING 200d AND (mom None or mom>0),
-         so a rolled-over name (negative 12-1 / falling 200d / death cross) can never be
-         UPTREND; and an ACTIVE, DEEP down-leg (DI- > DI+ AND > REGIME_DETERIORATION_OFF_HIGH
-         off the 52w high) is excluded as ``deteriorating`` so a distributing top is not
-         called a clean uptrend.
-      3. fast path (ORIGINAL behavior, preserved byte-for-byte): ADX>=20 + position/cross/
-         50d-slope agreement -> UPTREND/DOWNTREND; ADX>=35 at a 52w extreme with
-         disagreement -> BREAKOUT; else RANGE. Catches young names (no 200d/mom) and pure
-         short-term agreement.
+      2. struct_up / struct_down, ADX-independent. A negative 50d slope (a pullback) does not
+         disqualify. struct_up needs price above the 200d, no death cross, a 200d slope >= 0
+         and (mom None or mom>0), and is refused on an active, deep down-leg (DI- > DI+ and
+         more than REGIME_DETERIORATION_OFF_HIGH off the 52w high).
+      3. ADX fast path: ADX >= REGIME_RANGE_ADX with position/cross/50d-slope agreement ->
+         UPTREND/DOWNTREND; ADX >= ADX_VERY_STRONG at a 52w extreme with disagreement ->
+         BREAKOUT; else RANGE. Catches young names (no 200d or 12-1).
     Never raises.
     """
     if adx is None:
@@ -385,13 +371,12 @@ def trend_regime(adx: Optional[float], ma: MAStats, mom_12_1: Optional[float] = 
     s50_slope = ma.sma50_slope_20d
     s200_slope = ma.sma200_slope_60d
     off_high = ma.pct_off_52w_high
-    # Active, DEEP down-leg: DI- dominant AND meaningfully off the 52w high (F1/H4 guardrail
-    # against labeling a distributing top an UPTREND on lagging 200d/golden/12-1 signals).
+    # Active, DEEP down-leg: DI- dominant AND well off the 52w high. Blocks a structural
+    # UPTREND built on lagging signals.
     deteriorating = (minus_di is not None and plus_di is not None and minus_di > plus_di) \
         and (off_high is not None and off_high > REGIME_DETERIORATION_OFF_HIGH)
     # Long-horizon structural trend (ADX-independent). Every term is None-guarded; the 200d
-    # slope is REQUIRED-present (the rising/falling-200d guardrail) while mom is tolerant-None
-    # (a name with a valid 200d but <253 rows still qualifies on structure alone).
+    # slope is REQUIRED, while mom may be None (a valid 200d with under 253 rows qualifies).
     struct_up = (above is not None and above > 0) and (gc is not False) \
         and (s200_slope is not None and s200_slope >= 0) \
         and (mom_12_1 is None or mom_12_1 > 0) and not deteriorating
@@ -402,7 +387,7 @@ def trend_regime(adx: Optional[float], ma: MAStats, mom_12_1: Optional[float] = 
         return "UPTREND"
     if struct_down:
         return "DOWNTREND"
-    # --- fast path: ORIGINAL ADX-gated directional logic (preserved) ---
+    # --- ADX fast path ---
     if adx < REGIME_RANGE_ADX:
         return "RANGE"
     # directional trend: position, cross, AND slope all agree
@@ -463,14 +448,10 @@ def trend_metrics(prices: Sequence[float], *, high: Optional[Sequence[float]] = 
     adx = adx_di(hi, lo, p)
     ma = ma_stats(p)
     dd = drawdown_stats(p)
-    # Annualized ratios (Sharpe/Sortino/Calmar/CAGR) on a tiny sample are noise: on
-    # ~20-40 daily returns the sqrt(252) scaling produces confident-looking but
-    # meaningless figures (a name down 15% can print a +Sharpe from vol-drag sign
-    # artifacts). Gate them behind a minimum sample -> render "n/a" below it.
+    # Annualized ratios are noise on a tiny sample (sqrt(252) scaling), so gate them behind a
+    # minimum number of returns.
     have_ratio_n = len(rets) >= MIN_ANNUALIZED_ROWS
-    # Compute 12-1 momentum ONCE (H1): the bundle field AND the structure-first regime
-    # classifier both consume it. `b.mom_12_1` cannot be used at the call — the bundle is
-    # not bound until the constructor returns — so it is hoisted to a local here.
+    # Computed once: the bundle field and the regime classifier both consume it.
     _mom = momentum_12_1(p)
     return TrendBundle(
         n_rows=n,
@@ -508,9 +489,8 @@ def _ratio(x: Optional[float]) -> str:
 
 
 def _di_pressure_note(b: TrendBundle) -> str:
-    """One-line DI read for the renderer (F2): DI- > DI+ INSIDE an UPTREND is a near-term
-    pullback, not a reversal — so the model stops mis-reading a healthy consolidation on a
-    +100%-momentum name as a topping signal. Pure; never raises."""
+    """One-line DI read for the renderer: DI- > DI+ inside an UPTREND is a near-term
+    pullback, not a reversal. Pure; never raises."""
     pd, md = b.plus_di, b.minus_di
     if pd is None or md is None:
         return "DI n/a"
@@ -528,9 +508,8 @@ def render_trend_report(b: TrendBundle) -> str:
     """Render the bundle as markdown. Uses ``###`` subheadings + bullets only, never
     ``##`` (a unit test enforces it)."""
     ma = b.ma
-    # Coverage label from the ACTUAL row count, not a hard-coded "~3y" — the fetch
-    # window is 3y but a newly-listed/spun-off name has far less history, and
-    # claiming "~3y" on 5 weeks of data (SPCX N=19) is dishonest.
+    # Coverage label from the ACTUAL row count, never a fixed "~3y": a new listing has far
+    # less history.
     _yrs = b.n_rows / 252.0
     if _yrs >= 1.0:
         _cov = f"~{_yrs:.1f}y"

@@ -1,10 +1,8 @@
-"""The daily close brief (plan §12; test table ``test_desk_brief.py``).
+"""The daily close brief.
 
 ``brief.build_model`` makes the model from ledger rows and the injected seams;
 ``notify.render_brief`` turns it into two to four prose messages. The dedup case drives the
-real monitor step (``run_monitor.Monitor.close_brief``) with a recording fake transport.
-The ledger is a copy of one seeded template that the real ``desk-seed`` made. Each case uses
-its own temp root. No network, no LLM, no broker.
+real monitor step (``run_monitor.Monitor.close_brief``). No network, no LLM, no broker.
 
 Run: .venv/bin/python tests/test_desk_brief.py
 """
@@ -208,9 +206,8 @@ def case_full():
             r.ok("full: message 4 names the pending change and its expiry day",
                  f"card #{ids['change']} (a setting, open until 4:00 PM ET on Thursday, August 6)" in m4, m4)
             r.eq("full: only the pending proposal waits", [p["id"] for p in model["pending"]], [ids["change"]])
-            # The brief runs after the close, so a pending proposal expires on a later day
-            # (2026-08-06 16:00 ET here). "Its expiry" must name that day, as the card does
-            # ("Open until 4:00 PM ET on Thursday, August 6.").
+            # The brief runs after the close, so a pending proposal expires on a later day (2026-08-06
+            # 16:00 ET here). Its expiry must name that day, as the card does.
             exp_dt = store.parse_ts(proposals_expiry(root, ids["change"])).astimezone(market.ET)
             r.eq("full: the pending change expires at the next session's close",
                  exp_dt.strftime("%Y-%m-%d %H:%M"), "2026-08-06 16:00")

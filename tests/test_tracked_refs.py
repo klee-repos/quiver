@@ -1,38 +1,13 @@
 #!/usr/bin/env python3
-"""E2E -- the untracked-reference guard, driven as a REAL subprocess against REAL git repos.
+"""E2E for the untracked-reference guard: ``check_tracked_refs.py`` run as a subprocess against
+throwaway git repos.
 
-Every case builds a throwaway repo on disk, runs `tests/check_tracked_refs.py` in it as a
-separate process, and asserts on the exit code AND on what the process actually printed. There
-are no fakes: the thing under test is the same file `tests/run_e2e.sh` and `deploy/gcp/sync.sh`
-invoke, and the git state it reads is real git state.
+Both halves matter: it must detect real references, and it must stay silent on the ordinary.
+Each fixture isolates the global git config, HOME and identity, so the developer's machine
+never decides a case.
 
-Two halves carry equal weight, and the second is the one that decides whether this guard
-survives contact with a working tree:
-
-  DETECTION -- it must fire on the shapes that actually shipped (a function-level
-  `from lib import benchmark as …`, a suite path in a shell array, an ESM `./x.mjs`).
-
-  PRECISION -- it must stay silent on the ordinary. A guard that reports 50 bogus hits the
-  first time someone leaves a scratch copy of `analyze.py` in the tree gets deleted within a
-  day, and then it protects nothing. Cases P1-P6 are that half.
-
-HERMETIC BY CONSTRUCTION. `--exclude-standard` -- the guard's whole precision mechanism --
-honors the developer's global gitignore, and `git commit` needs an identity. Both are supplied
-per fixture via `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_SYSTEM=/dev/null`, `HOME=<tmpdir>`
-and explicit author/committer env, so a case can never be decided by ~/.config/git/ignore or by
-whether the machine running it happens to have a git identity.
-
-THIS FILE OPTS OUT OF BEING A REFERRER -- check-tracked-refs: ignore-file -- because every
-fixture below WRITES files by name (`lib/runner.py`, `deploy/boot.sh`, `run/availability.mjs`).
-Those strings are test data, not dependencies. Verified before the marker existed: planting an
-untracked `lib/runner.py` in the real repo made the guard report FOUR violations against this
-file and exit 1, which would have blocked a deploy over a scratch file. Case X1 proves the
-marker is scoped -- a real reference from any other file is still caught.
-
-ANTI-VACUOUS. A guard that resolved its repo root from `__file__` instead of the process CWD
-would inspect *quiver* on every case, find it clean, exit 0, and make every precision case pass
-while proving nothing. V1 pins that shut: it asserts the guard's output names the FIXTURE's own
-file, so a run that silently inspected some other repo fails.
+This file writes fixtures by name, so it opts out of being a referrer:
+check-tracked-refs: ignore-file
 """
 
 from __future__ import annotations
@@ -74,10 +49,8 @@ class Fixture:
             "HOME": str(self.d),
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_SYSTEM": "/dev/null",
-            # XDG_CONFIG_HOME is a THIRD source of a global gitignore
-            # (~/.config/git/ignore). Leaving it inherited lets the developer's own excludes
-            # decide the precision cases, which is the same non-reproducibility the two
-            # GIT_CONFIG_* pins exist to remove.
+            # XDG_CONFIG_HOME also sources a global gitignore (~/.config/git/ignore); inherited, the
+            # developer's excludes would decide the precision cases.
             "XDG_CONFIG_HOME": str(self.d / ".xdg"),
             "GIT_AUTHOR_NAME": "quiver-test", "GIT_AUTHOR_EMAIL": "quiver@test.invalid",
             "GIT_COMMITTER_NAME": "quiver-test", "GIT_COMMITTER_EMAIL": "quiver@test.invalid",
@@ -96,8 +69,7 @@ class Fixture:
         return p
 
     def track(self, *rels: str, msg: str = "c") -> None:
-        """Commit exactly these paths. Explicit, never `add -A`, so each case's tracked set
-        and untracked set are both stated outright rather than implied."""
+        """Commit exactly these paths (never `add -A`), so each case states its tracked and untracked sets."""
         self.git("add", "--", *rels)
         r = self.git("commit", "-qm", msg)
         assert r.returncode == 0, f"fixture commit failed: {r.stderr}"
@@ -121,10 +93,8 @@ def case_clean() -> None:
 
 
 def case_python_from_import() -> None:
-    """The exact shape that shipped: tick.py's function-level `from lib import benchmark as …`.
-
-    No path string and no dotted `lib.benchmark` appears anywhere in the referring file, so
-    this is the case every text-pattern design misses.
+    """A function-level `from lib import benchmark as …` is caught, though the file holds neither
+    the path nor `lib.benchmark`.
     """
     f = Fixture()
     f.write("lib/__init__.py", "")
@@ -155,7 +125,7 @@ def case_python_dotted_and_multiline() -> None:
 
 
 def case_shell_suite_path() -> None:
-    """The second shape that shipped: tests/run_e2e.sh naming a suite file by path."""
+    """A shell script naming a suite file by path is caught."""
     f = Fixture()
     f.write("run_e2e.sh", 'SUITES=(\n  "e2e-benchmark|tests/test_e2e_benchmark.py"\n)\n')
     f.track("run_e2e.sh")
@@ -176,12 +146,7 @@ def case_esm_relative() -> None:
 
 
 def case_merge_conflict() -> None:
-    """A tree mid-merge still gets a verdict.
-
-    This is why the guard reads `ls-files --others`, not HEAD: during a conflicted merge there
-    is no single tree to diff against, and a HEAD-based check either errors or reports garbage
-    -- precisely when a hand-resolved merge is most likely to drop a file.
-    """
+    """A tree mid-merge still gets a verdict (the guard reads `ls-files --others`, not HEAD)."""
     f = Fixture()
     f.write("shared.txt", "base\n")
     f.write("lib/__init__.py", "")
@@ -198,8 +163,7 @@ def case_merge_conflict() -> None:
     r = f.guard()
     ok("D6: fixture really is mid-merge", (f.d / ".git" / "MERGE_HEAD").exists(),
        f"merge rc={m.returncode}")
-    # returncode==1 alone is not enough: an uncaught traceback also exits 1, so that assertion
-    # would pass on a guard that crashed instead of one that reported.
+    # returncode==1 alone is not enough: an uncaught traceback also exits 1.
     ok("D6: still catches the violation mid-merge",
        r.returncode == 1 and "lib/benchmark.py" in r.stdout and "Traceback" not in r.stderr,
        f"rc={r.returncode}\n{r.stdout}\n{r.stderr}")
@@ -209,11 +173,7 @@ def case_merge_conflict() -> None:
 
 
 def case_basename_collision() -> None:
-    """P1 -- the case that decides whether this guard survives.
-
-    A scratch copy of a file whose basename is mentioned all over the repo must not produce a
-    single hit. Naive `grep -F <basename>` reports 52 files on the real repo for `analyze.py`.
-    """
+    """A scratch copy of a file whose basename is mentioned all over the repo gives no hit."""
     f = Fixture()
     f.write("README.md", "Run analyze.py to score a ticker. See analyze.py for details.\n")
     f.write("TICK.md", "`analyze.py` is the entry point; analyze.py writes reports.\n")
@@ -228,8 +188,9 @@ def case_basename_collision() -> None:
 
 
 def case_substring_path() -> None:
-    """P2 -- `lib/x.py` must not match inside `sublib/x.py`, nor `benchmark.py` inside
-    `test_e2e_benchmark.py` (the real repo's run_e2e.sh line does exactly this)."""
+    """`lib/x.py` must not match inside `sublib/x.py`, nor `benchmark.py` inside
+    `test_e2e_benchmark.py`.
+    """
     f = Fixture()
     f.write("ref.sh", 'A="sublib/x.py"\nB="tests/test_e2e_benchmark.py"\n')
     f.write("tests/test_e2e_benchmark.py", "print(1)\n")
@@ -242,8 +203,7 @@ def case_substring_path() -> None:
 
 
 def case_non_code_extension() -> None:
-    """P3 -- the box's own `.gcp-provisioned`: untracked, NOT gitignored, and legitimately
-    named by tracked terraform. Flagging it would fail every deploy from the box."""
+    """The box's `.gcp-provisioned` (untracked, not ignored, named by tracked terraform) is not flagged."""
     f = Fixture()
     f.write("main.tf", 'if [ -f /opt/quiver/.gcp-provisioned ]; then :; fi\n')
     f.write("notes.md", "see scratch/design.md\n")
@@ -258,16 +218,13 @@ def case_non_code_extension() -> None:
 
 
 def case_typescript_nodenext() -> None:
-    """P4 -- `validate.ts` importing `./agent.js` is correct TypeScript NodeNext for a file
-    named `agent.ts`. A resolver-shaped guard flags this; the real repo has it at
-    quiver_eve/agent/validate.ts."""
+    """`./agent.js` naming `agent.ts` is correct TypeScript NodeNext and is not flagged."""
     f = Fixture()
     f.write("agent/agent.ts", "export const x = 1;\n")
     f.write("agent/validate.ts", 'import { x } from "./agent.js";\n')
     f.track("agent/agent.ts", "agent/validate.ts")
-    # An UNRELATED untracked .mjs, so the suspect set is non-empty and the relative-specifier
-    # rule actually executes. Without it the guard short-circuits at "nothing untracked" and
-    # this case would pass without ever exercising the rule it claims to test.
+    # An unrelated untracked .mjs, so the relative-specifier rule runs: with nothing untracked
+    # the guard short-circuits and this case passes vacuously.
     f.write("agent/scratch.mjs", "export const y = 2;\n")
     r = f.guard()
     ok("P4: TS NodeNext .js->.ts specifiers are not flagged", r.returncode == 0, r.stdout)
@@ -276,13 +233,7 @@ def case_typescript_nodenext() -> None:
 
 
 def case_specifier_is_directory_aware() -> None:
-    """P10 -- a relative specifier is relative to the file it appears IN.
-
-    Proven against the real repo before the fix: an untracked `vendor/sdk/agent.js` made
-    `quiver_eve/agent/validate.ts` report a violation, because its `./agent.js` import merely
-    shared a basename. That import resolves to `quiver_eve/agent/agent.ts` and has nothing to
-    do with the stray file — so the specifier must be resolved, not name-matched.
-    """
+    """A relative specifier resolves from its own file's directory; a same-named file is no match."""
     f = Fixture()
     f.write("agent/agent.ts", "export const x = 1;\n")
     f.write("agent/validate.ts", 'import { x } from "./agent.js";\n')
@@ -303,7 +254,7 @@ def case_specifier_is_directory_aware() -> None:
 
 
 def case_unreferenced_scratch() -> None:
-    """P5 -- an untracked file nobody references is just a scratch file, not a defect."""
+    """An untracked file nobody references is not a defect."""
     f = Fixture()
     f.write("a.py", "x = 1\n")
     f.track("a.py")
@@ -314,13 +265,7 @@ def case_unreferenced_scratch() -> None:
 
 
 def case_stdlib_shadowing() -> None:
-    """P11 -- a scratch file named after a stdlib/installed module is not a dependency.
-
-    Proven on the real repo before the fix: a throwaway `json.py` at the root produced 52 bogus
-    referrers and exit 1, because every tracked `import json` looked like a reference to it.
-    `import json` resolved to the stdlib before that file existed and resolves to the stdlib on
-    the box, which never receives it.
-    """
+    """A scratch file named after a stdlib or installed module (`json.py`) is not a dependency."""
     f = Fixture()
     f.write("app.py", "import json\nimport os\n")
     f.write("lib/__init__.py", "")
@@ -331,7 +276,7 @@ def case_stdlib_shadowing() -> None:
     ok("P11: a scratch file shadowing a stdlib module is not a violation",
        shadow_only.returncode == 0, shadow_only.stdout)
 
-    # ...and the fix must not blunt real first-party detection in the same tree.
+    # Real first-party detection still fires in the same tree.
     f.write("lib/newmod.py", "x = 1\n")
     both = f.guard()
     ok("P11: a genuine first-party module in the SAME tree is still caught",
@@ -341,11 +286,7 @@ def case_stdlib_shadowing() -> None:
 
 
 def case_rooted_token_only() -> None:
-    """P12 -- `/`-prefixed matches count only when the whole token is ROOTED.
-
-    `vendor/lib/x.py` is a different file from `lib/x.py`; `/opt/quiver/lib/x.py` is the same
-    one. An earlier revision admitted any leading `/` and so confused the two.
-    """
+    """A `/`-prefixed match counts only when the token is rooted: `vendor/lib/x.py` is not `lib/x.py`."""
     f = Fixture()
     f.write("other.sh", 'A="vendor/lib/x.py"\n')
     f.track("other.sh")
@@ -364,11 +305,7 @@ def case_rooted_token_only() -> None:
 
 
 def case_systemd_unit_suspect() -> None:
-    """D10 -- an untracked systemd unit a tracked script installs.
-
-    The unit never reaches the box, so the timer simply never exists — the failure is total
-    silence, which is exactly the shape this guard exists to break.
-    """
+    """An untracked systemd unit that a tracked script installs is caught."""
     f = Fixture()
     f.write("setup.sh", 'cp "$HOME/repo/deploy/backup.timer" /etc/systemd/system/\n')
     f.track("setup.sh")
@@ -379,12 +316,7 @@ def case_systemd_unit_suspect() -> None:
 
 
 def case_prose_mentions() -> None:
-    """P7 -- prose is not a dependency.
-
-    A doc that names a file, or a comment that does, cannot make anything fail to load. Counting
-    them means a scratch file someone once wrote a sentence about blocks the next deploy. This
-    also covers the guard's OWN docstring, which names `lib/benchmark.py` as its worked example.
-    """
+    """A doc or comment that names a file is not a dependency."""
     f = Fixture()
     f.write("README.md", "Run scripts/tool.py to rebuild the cache.\n")
     f.write("setup.sh", "# scripts/tool.py used to live here; see README\n")
@@ -397,12 +329,7 @@ def case_prose_mentions() -> None:
 
 
 def case_real_string_literal_still_caught() -> None:
-    """P8 -- the prose rule must not swallow REAL references.
-
-    The docstring exclusion is line-ranged, so a genuine string literal naming the same path
-    elsewhere in the same file must still fire. Without this, P7 could be 'passing' because the
-    rule silently disabled the whole path-reference check.
-    """
+    """The docstring exclusion is line-ranged: a string literal naming the same path still fires."""
     f = Fixture()
     f.write("runner.py",
             '"""Prose naming scripts/tool.py, which must NOT count."""\n'
@@ -418,8 +345,7 @@ def case_real_string_literal_still_caught() -> None:
 
 
 def case_gitignored() -> None:
-    """P6 -- a gitignored file that tracked code imports on purpose (this repo does exactly
-    this with strategy.yaml / local config). `--exclude-standard` must keep it out."""
+    """A gitignored file that tracked code imports on purpose is not flagged."""
     f = Fixture()
     f.write(".gitignore", "local_config.py\n")
     f.write("app.py", "import local_config\n")
@@ -457,12 +383,7 @@ def case_not_a_repo() -> None:
 
 
 def case_rooted_paths() -> None:
-    """D7 -- references that carry a prefix.
-
-    Every reference that matters on the box is rooted somewhere: a systemd unit's absolute
-    `/opt/quiver/...`, a shell script's `"$REPO_ROOT/..."`, a plain `./`. A left boundary that
-    excluded `/` reported a clean tree for all three.
-    """
+    """Rooted references (`/opt/quiver/...`, `"$REPO_ROOT/..."`, `./`) are caught."""
     f = Fixture()
     f.write("quiver.service", "ExecStart=/usr/bin/python3 /opt/quiver/lib/runner.py\n")
     f.write("wrap.sh", 'exec "$REPO_ROOT/deploy/boot.sh" --now\n')
@@ -480,7 +401,7 @@ def case_rooted_paths() -> None:
 
 
 def case_nested_relative_specifier() -> None:
-    """D8 -- `../run/retry.mjs` is as ordinary an ESM specifier as `./retry.mjs`."""
+    """A `../` ESM specifier is caught like a `./` one."""
     f = Fixture()
     f.write("agent/decide.mjs", 'import { r } from "../run/retry.mjs";\n')
     f.track("agent/decide.mjs")
@@ -491,7 +412,7 @@ def case_nested_relative_specifier() -> None:
 
 
 def case_relative_python_import() -> None:
-    """D9 -- `from .availability import x` resolved against the file's own package."""
+    """`from .availability import x` resolves against the file's own package."""
     f = Fixture()
     f.write("pkg/__init__.py", "")
     f.write("pkg/decide.py", "from .availability import probe\n")
@@ -503,11 +424,7 @@ def case_relative_python_import() -> None:
 
 
 def case_shadowed_module() -> None:
-    """P9 -- an untracked file whose dotted name a TRACKED file already provides.
-
-    `import lib.benchmark` resolves to the tracked `lib/benchmark/__init__.py`; the untracked
-    `lib/benchmark.py` sitting beside it is not the dependency being satisfied.
-    """
+    """An untracked `lib/benchmark.py` beside a tracked `lib/benchmark/__init__.py` is not flagged."""
     f = Fixture()
     f.write("lib/__init__.py", "")
     f.write("lib/benchmark/__init__.py", "def window_return():\n    return 1\n")
@@ -520,12 +437,7 @@ def case_shadowed_module() -> None:
 
 
 def case_fails_closed() -> None:
-    """R3 -- when git cannot answer, the guard must NOT say 'clean'.
-
-    This is the one that protects the deploy gate. An earlier revision swallowed every git
-    error and printed `PASS (no-op)`, exit 0 — so a corrupt index turned into a green light
-    from `sync.sh`, which is the only path that updates the live box.
-    """
+    """When git cannot answer, the guard must not report clean: it gates `sync.sh` onto the live box."""
     f = Fixture()
     f.write("a.py", "x = 1\n")
     f.track("a.py")
@@ -540,12 +452,7 @@ def case_fails_closed() -> None:
 
 
 def case_optout_marker() -> None:
-    """X1 -- the opt-out marker exempts only the file that carries it.
-
-    An escape hatch that leaked would turn the guard into decoration, so this pins both
-    directions: the marked file stops being a referrer, and an UNMARKED file referencing the
-    same path is still caught in the same run.
-    """
+    """The opt-out marker exempts only the file that carries it."""
     marker = "check-tracked-refs" + ": ignore-file"
     f = Fixture()
     f.write("fixtures.py", f'"""Test data. {marker}"""\nP = "lib/runner.py"\n')
@@ -553,9 +460,8 @@ def case_optout_marker() -> None:
     f.track("fixtures.py", "real.sh")
     f.write("lib/runner.py", "x = 1\n")
     r = f.guard()
-    # Violations print as `<file>:<line>`. The marked file DOES still appear in the output --
-    # in the "opted out" disclosure line asserted below -- so a bare substring test would be
-    # testing the wrong thing. Pin the line the reference is actually on.
+    # The marked file still appears in the "opted out" line, so match the `<file>:<line>` of the
+    # reference.
     ok("X1: the marked file is not reported as a referrer",
        "fixtures.py:2" not in r.stdout, r.stdout)
     ok("X1: an unmarked file referencing the same path IS still reported",
@@ -565,13 +471,8 @@ def case_optout_marker() -> None:
 
 
 def case_rev_mode() -> None:
-    """X2 -- `--rev HEAD` judges the COMMIT, which is what the box actually pulls.
-
-    Both halves matter and they pull in opposite directions, so both are pinned here:
-      * ordinary WIP (an untracked module + an UNCOMMITTED line importing it) must NOT block a
-        re-deploy of a clean HEAD -- otherwise the operator learns to bypass the gate;
-      * the same edit, once COMMITTED with `commit -am` (which never stages the new file), must
-        block, because that commit is exactly what would reach the box.
+    """`--rev HEAD` judges the commit the box pulls: WIP passes, a `commit -am` without the new
+    file blocks.
     """
     f = Fixture()
     f.write("lib/__init__.py", "")
@@ -591,7 +492,7 @@ def case_rev_mode() -> None:
     ok("X2: but the working-tree check still warns locally",
        wip_tree.returncode == 1, wip_tree.stdout)
 
-    # `commit -am` stages tracked edits only — lib/newthing.py stays behind. This is the defect.
+    # `commit -am` stages tracked edits only: lib/newthing.py stays behind.
     f.git("commit", "-qam", "wire it in, forget to add it")
     shipped = guard("--rev", "HEAD")
     ok("X2: once committed, the deploy gate BLOCKS", shipped.returncode == 1, shipped.stdout)
@@ -600,11 +501,8 @@ def case_rev_mode() -> None:
 
 
 def case_anti_vacuous() -> None:
-    """V1 -- prove the guard inspected THIS fixture, not the quiver repo it lives in.
-
-    If `check_tracked_refs.py` resolved its root from `__file__`, every case above would run
-    against quiver, find it clean, and pass for the wrong reason. Two fixtures with two
-    DIFFERENT violations must produce two different outputs, each naming its own file.
+    """The guard takes its root from the CWD: two fixtures with different violations each name their
+    own file.
     """
     f1 = Fixture()
     f1.write("one.sh", 'X="alpha/uniq_one.py"\n')
@@ -625,14 +523,7 @@ def case_anti_vacuous() -> None:
 
 
 def case_real_repo_smoke() -> None:
-    """S1 -- the guard RUNS cleanly on the real repo, in both modes.
-
-    Deliberately NOT "the real repo is clean". That is a real claim, but it belongs to the
-    `tracked-refs` entry in run_e2e.sh, which reports it directly. Asserting it here too would
-    make THIS suite — the one that proves the guard is correct — go red whenever the developer
-    merely has work in progress, which is a failure about the tree, not about the guard.
-    So: any decided verdict is acceptable; what must not happen is a crash or a can't-check.
-    """
+    """The guard reaches a verdict on the real repo in both modes; a clean tree is not asserted."""
     for extra, name in (([], "working tree"), (["--rev", "HEAD"], "--rev HEAD")):
         r = subprocess.run([PY, str(GUARD), *extra], cwd=str(REPO),
                            capture_output=True, text=True)

@@ -1,18 +1,18 @@
 """Proposals: build, size, render data, expire and supersede trades; validate and apply
-changes; close a proposal from its legs (plan §10, §11.1 step 9).
+changes; close a proposal from its legs.
 
 A proposal is one ``proposals`` row plus, for a trade, one reserved ``orders`` row per leg.
 Python sizes every leg here. A model names tickers, an origin and its evidence. For an
-event trade it never picks a dollar amount or the fraction (§10.2 step 7). For an owner
-trade the owner's own request may give a size (``orders``), and Python moves the plan to
-fit the trade (§10.6). The ``ref_id`` of each leg is fixed when the proposal is built, so a
-retry can never mint a second order.
+event trade it never picks a dollar amount or the fraction. For an owner trade the owner's
+own request may give a size (``orders``), and Python moves the plan to fit the trade. The
+``ref_id`` of each leg is fixed when the proposal is built, so a retry can never mint a
+second order.
 
-``apply_change`` runs only inside the tap code of ``lib.desk.approvals`` (a Confirm tap).
-It is the only code that writes a risk setting or lifts a halt. No desk tool can call it
-(the W3 test enforces this). ``apply_owner_change`` applies a plan change (PLAN_KINDS) from
-the owner's own message in a desk turn, with no tap (§10.6). It cannot reach a risk
-setting or the halt.
+``apply_change`` runs only inside the tap code of ``lib.desk.approvals`` (a Confirm tap or a
+typed yes). It is the only code that writes a risk setting or lifts a halt. No desk tool can
+call it (``tests/test_desk_tools_static.py`` enforces this). ``apply_owner_change`` applies a
+plan change (PLAN_KINDS) from the owner's own message in a desk turn, with no tap. It cannot
+reach a risk setting or the halt.
 """
 
 from __future__ import annotations
@@ -39,16 +39,15 @@ OPEN_AT_BROKER = ("placing", "placed", "partially_filled")
 EVENT_TRADE_TYPES = ("filing", "earnings", "price_level", "news", "lookthrough")
 CHANGE_KINDS = ("add_company", "drop_company", "set_weights", "set_risk", "set_premise",
                 "set_thesis", "resume_trading", "cancel_order")
-# The plan kinds: a desk turn applies one at once from the owner's own message (§10.6).
+# The plan kinds: a desk turn applies one at once from the owner's own message.
 PLAN_KINDS = ("add_company", "drop_company", "set_weights", "set_premise", "set_thesis")
 # A risk setting, the halt and a cancel change only on a card: the owner's Confirm tap or
-# typed "yes" (2026-11-09: a cancel of an open order is approved like an order).
+# typed "yes".
 TAP_ONLY_KINDS = ("set_risk", "resume_trading", "cancel_order")
-# The keys of one sized owner order (§10.6). Exactly one per order.
+# The keys of one sized owner order. Exactly one per order.
 ORDER_KEYS = ("buy_dollars", "sell_dollars", "sell_fraction", "target_weight", "sell_all", "buy_shares", "sell_shares")
-# The order types the owner may ask for (owner, 2026-11-09: "I want to be able to put limit
-# orders"). A type other than market trades whole shares only (Robinhood places fractional
-# shares only as a market order in regular hours).
+# The order types the owner may ask for. A type other than market trades whole shares only:
+# Robinhood places fractional shares only as a market order in regular hours.
 ORDER_TYPES = {"market": "market", "limit": "limit", "stop": "stop_market", "stop_market": "stop_market",
                "stop_loss": "stop_market", "stop_limit": "stop_limit"}
 GOOD_TILL = {None: "gfd", "": "gfd", "day": "gfd", "gfd": "gfd", "today": "gfd",
@@ -195,8 +194,8 @@ def evidence_items(evidence) -> list:
 # --- quotes and the deployable base ------------------------------------------------
 
 def _leg_quote(conn, ticker, now_dt, yf_price_fn, snap_override: Optional[dict] = None):
-    """The leg quote of §10.2 step 3: the leg price from the newest snapshot (< 60 min)
-    that holds the ticker, else yfinance. A requote first reads the exec-check snapshot."""
+    """The leg quote: the leg price from the newest snapshot (< 60 min) that holds the
+    ticker, else yfinance. A requote first reads the exec-check snapshot."""
     if snap_override is not None:
         q = (snap_override.get("quotes") or {}).get(ticker)
         if q is not None:
@@ -283,7 +282,7 @@ def valuation_base(conn, snap: dict, now_dt, yf_price_fn, snap_override=None) ->
     return {"deployable": deployable, "values": values, "quantities": qtys, "quotes": qts}
 
 
-# --- the event-to-trade table (§10.2 step 7) ---------------------------------------
+# --- the event-to-trade table ------------------------------------------------------
 
 def allowed_event_trade(event: dict) -> dict:
     """``{side, fraction, only_above_target}`` for the event and its recorded verdict,
@@ -311,7 +310,7 @@ def allowed_event_trade(event: dict) -> dict:
     raise ProposalError(f"no trade is allowed for a {etype} event with verdict {verdict}")
 
 
-# --- origin checks (§10.2 step 6) ---------------------------------------------------
+# --- origin checks -----------------------------------------------------------------
 
 def _check_event_origin(conn, event_id, tickers, ev_items, now_dt) -> dict:
     ev = store.get_event(conn, event_id)
@@ -421,7 +420,7 @@ def in_flight_ticker(conn, ticker) -> Optional[str]:
 
 def held_job_of_leg(conn, ref_id, now: str):
     """``(proposal_id, not_before)`` when the leg's proposal waits on a held execute job
-    (an Approve tap while the market was closed, §10.5 check 4); else None."""
+    (an Approve tap while the market was closed); else None."""
     row = conn.execute("SELECT j.proposal_id, j.not_before FROM orders o JOIN broker_jobs j ON "
                        "j.proposal_id = o.proposal_id WHERE o.ref_id=? AND j.kind='execute' AND "
                        "j.status='queued' AND j.not_before > ? ORDER BY j.id DESC LIMIT 1",
@@ -429,7 +428,7 @@ def held_job_of_leg(conn, ref_id, now: str):
     return (row[0], row[1]) if row else None
 
 
-# --- trades (§10.2) ------------------------------------------------------------------
+# --- trades --------------------------------------------------------------------------
 
 def _fund_names(fund_from, cash_ticker) -> list:
     """The holdings named to pay for a sized buy. "cash" and the cash sleeve mean cash."""
@@ -506,7 +505,7 @@ def _styled_leg(t, key, o, style, row, price, src, held, v, w_now, dep, cap) -> 
 
 def _size_orders(rows: dict, base: dict, orders: list, fund_from, *, cash_ticker, price_of, min_notional,
                  money: float, money_text: str, cap: float) -> tuple:
-    """The legs of a sized owner request (§10.6): each order buys or sells the dollars the
+    """The legs of a sized owner request: each order buys or sells the dollars the
     owner asked for, sells ``sell_fraction`` of the holding, or moves the name to
     ``target_weight``. When the buys need more than
     the sales bring in and ``fund_from`` names holdings, Python sells the rest from them,
@@ -677,7 +676,7 @@ def _size_orders(rows: dict, base: dict, orders: list, fund_from, *, cash_ticker
 
 def _trade_plan(rows: dict, all_rows: list, legs: list, base: dict, deployable: float, *, cash_ticker: str,
                 cap: float, hard_floor) -> Optional[dict]:
-    """How the plan moves with a sized owner trade (§10.6). A name's planned share moves only
+    """How the plan moves with a sized owner trade. A name's planned share moves only
     as far as the trade takes it past the plan: a buy raises it to the weight after the buy,
     a sale lowers it to the weight after the sale, and a sale of all of it takes it out. The
     cash sleeve takes the difference, so the plan still sums to 100%. Only a raise is held to
@@ -719,7 +718,7 @@ def _trade_plan(rows: dict, all_rows: list, legs: list, base: dict, deployable: 
 
 
 def _orders_from_legs(old_payload: dict, tickers, base: dict) -> list:
-    """The sized orders of a requoted sized trade (§10.6): each requoted leg keeps the size the
+    """The sized orders of a requoted sized trade: each requoted leg keeps the size the
     owner approved. A buy keeps its dollars; a sale keeps its share of the holding; a sale of
     all of it stays a sale of all of it."""
     exits = {c["ticker"] for c in ((old_payload.get("plan") or {}).get("changes") or []) if c.get("exit")}
@@ -774,10 +773,10 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
     ``origin`` is ``{"event_id": n}`` or ``{"owner_message_id": n}`` from a tool, or the
     ``python_origin`` (``change``, ``drift``) that only Python passes. ``requote_of`` is the
     replaced proposal row: its origin, rationale and evidence are copied, and the origin
-    checks are skipped (§10.2 step 6).
+    checks are skipped.
 
     ``orders`` (an owner trade only) sizes the trade from the owner's request, and the
-    payload's ``plan`` moves the planned shares to fit it when its orders fill (§10.6). A
+    payload's ``plan`` moves the planned shares to fit it when its orders fill. A
     requote of such a trade keeps the sizes and the plan move (``sized`` in the payload).
 
     The money rule: an owner trade, and the follow-up of a change the owner made in chat
@@ -849,7 +848,7 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
     if not rationale:
         raise ProposalError("give a rationale")
 
-    # Step 1: the snapshot, KILL and the halt.
+    # The snapshot, KILL and the halt.
     snap = snap_override or latest_snapshot(conn)
     if snap is None:
         raise ProposalError("portfolio snapshot is stale; refresh it first")
@@ -862,7 +861,7 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
         if led.is_halted(today(), conn=conn):
             raise ProposalError("trading is halted for today after the daily-loss check")
 
-    # Step 2: the book.
+    # The book.
     goal = active_goal(conn)
     if goal is None:
         raise ProposalError("no active book; run desk-seed")
@@ -900,7 +899,7 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
     if fraction not in FRACTIONS:
         raise ProposalError("fraction must be 0.25, 0.5 or 1.0")
 
-    # Step 3: sizing.
+    # Sizing.
     base = valuation_base(conn, snap, now_dt, yf_price_fn, snap_override)
     deployable = base["deployable"]
     bp = float(snap["buying_power"])
@@ -1012,8 +1011,8 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
                           "target_weight": float(r["target_weight"] or 0.0), "exit": False,
                           "band": r.get("band")})
 
-    # Step 4: buys may use the estimated sell proceeds; scale pro rata when short. The
-    # sized orders of an owner trade are already checked against the money (no scaling).
+    # Buys may use the estimated sell proceeds; scale pro rata when short. The sized orders
+    # of an owner trade are already checked against the money (no scaling).
     proceeds = sum(s["quantity"] * s["quote"] for s in sells)
     available = max(0.0, money) + proceeds
     total_want = sum(b["want"] for b in buy_wants)
@@ -1048,7 +1047,7 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
     buys_total = sum(float(b.get("dollars") or 0.0) for b in buys)
     cash_info = {"before": round(bp, 2), "after": round(bp - buys_total + proceeds, 2)}
 
-    # Expiry and the leg trade date (the session date of expires_at, G7).
+    # Expiry and the leg trade date (the session date of expires_at).
     session_date, close_dt = market.session_close_et(now_dt.astimezone(market.ET))
     expires_at = store.iso(close_dt)
 
@@ -1115,7 +1114,7 @@ class _PreviewDone(Exception):
 
 
 def preview_trade(led, cfg: Config, **kw) -> dict:
-    """The trade that ``build_trade`` would propose, with nothing written (§10.6). The build
+    """The trade that ``build_trade`` would propose, with nothing written. The build
     runs in a transaction that always rolls back, so the numbers are the card's numbers:
     the legs, the plan move and the cash after. The desk talks a size through with the
     owner from these, never from its own arithmetic. Raises ProposalError like the build."""
@@ -1143,7 +1142,7 @@ def _weight_after(leg: dict, base: dict, deployable: float) -> float:
 
 def end_pending(conn, proposal_id: int, new_state: str, now: str, *, superseded_by=None) -> bool:
     """Move a ``pending`` proposal to expired, superseded or withdrawn in ONE conditional
-    statement, and finalize its open legs (§10.1 rule 6). A row that already left
+    statement, and finalize its open legs. A row that already left
     ``pending`` (an approval, say) is never touched. Returns True when it moved."""
     if new_state not in ("expired", "superseded", "withdrawn"):
         raise ValueError(new_state)
@@ -1171,7 +1170,7 @@ def requote_move(conn, proposal_id: int) -> bool:
 
 
 def expire_due(conn, now_dt) -> list:
-    """Expire every pending proposal whose ``expires_at`` passed (§9.1 step 8). Returns
+    """Expire every pending proposal whose ``expires_at`` passed. Returns
     the rows moved (id, kind, tg ids) so the caller edits their buttons to "Expired"."""
     now = store.iso(now_dt)
     rows = conn.execute("SELECT id, kind, tg_chat_id, tg_message_id FROM proposals "
@@ -1199,7 +1198,7 @@ def get_proposal(conn, proposal_id: int) -> Optional[dict]:
     return dict(row) if row else None
 
 
-# --- closing a proposal from its legs (§11.1 step 9) --------------------------------
+# --- closing a proposal from its legs ------------------------------------------------
 
 def _leg_skip_reason(leg: dict) -> str:
     review = store.loads(leg.get("review_json"), {}) or {}
@@ -1214,7 +1213,7 @@ def _leg_skip_reason(leg: dict) -> str:
 
 
 def close_from_legs(led, proposal_id: int, now, *, reason: Optional[str] = None) -> str:
-    """Close a trade proposal after its job (§11.1 step 9). Changes only ledger rows and
+    """Close a trade proposal after its job. Changes only ledger rows and
     returns the result text for ``outbox`` (empty when nothing changed to report).
 
     Never-sent legs (proposed, approved, checked) end ``skipped`` with a reason. A leg in
@@ -1267,7 +1266,7 @@ def close_from_legs(led, proposal_id: int, now, *, reason: Optional[str] = None)
         if cur.rowcount != 1:
             return ""
         if final != "failed":
-            # A sized owner trade: the plan moves for the names whose orders filled (§10.6).
+            # A sized owner trade: the plan moves for the names whose orders filled.
             done = {l["ticker"] for l in legs if l["state"] == "filled" or float(l.get("fill_quantity") or 0.0) > 0}
             apply_plan_moves(led, conn, {**prop, "result_json": json.dumps(merged)}, done, now_s)
         return notify.render_execution_result(_result_model({**prop, "state": final}, legs, reason))
@@ -1319,7 +1318,7 @@ def trade_card_model(conn, built: dict, *, now_dt=None) -> dict:
     return model
 
 
-# --- changes (§10.3) ---------------------------------------------------------------
+# --- changes -------------------------------------------------------------------------
 
 def _book_sum(rows: list) -> float:
     return round(sum(float(r["target_weight"] or 0.0) for r in rows if r["status"] == "active"), 6)
@@ -1379,7 +1378,7 @@ def _balance_on_cash(rows: list, named, cash_ticker: str) -> Optional[dict]:
 def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
     """Validate a change against the current state. Returns a normalized change with the
     preview the card shows. Raises ProposalError. Runs at propose time and again at apply
-    time (§10.3)."""
+    time."""
     from lib.desk import valuation  # research module; Python computes the fair values
     kind = (change or {}).get("kind")
     if kind not in CHANGE_KINDS:
@@ -1527,7 +1526,7 @@ def _is_halted_conn(conn, day: str) -> bool:
 
 
 def follow_up_tickers(conn, cfg, change: dict) -> list:
-    """The tickers whose trades follow a confirmed change (§10.4)."""
+    """The tickers whose trades follow a confirmed change."""
     kind = change["kind"]
     cash = cfg.risk.cash_sleeve_ticker
     if kind == "add_company" and change["entry"]["mode"] == "now":
@@ -1619,7 +1618,7 @@ def supersede_duplicate_changes(conn, now: str) -> list:
 
 
 def change_preview(conn, cfg: Config, norm: dict, *, now_dt=None, yf_price_fn=None) -> str:
-    """The "then I'll propose ..." sentence of a change card (§10.4), or ""."""
+    """The "then I'll propose ..." sentence of a change card, or ""."""
     tickers = follow_up_tickers(conn, cfg, norm)
     if not tickers:
         return ""
@@ -1672,12 +1671,12 @@ def change_preview(conn, cfg: Config, norm: dict, *, now_dt=None, yf_price_fn=No
 
 
 def apply_change(led, conn, cfg: Config, proposal: dict, *, now_dt=None) -> dict:
-    """Apply a confirmed change inside the tap's transaction (§10.3 apply column). Re-
-    validates first; a failure raises ProposalError and the caller rolls back. Writes the
-    ``strategy_change_log`` rows (``trigger='owner_confirm'``). Returns the applied change.
+    """Apply a confirmed change inside the tap's transaction. Re-validates first; a failure
+    raises ProposalError and the caller rolls back. Writes the ``strategy_change_log`` rows
+    (``trigger='owner_confirm'``). Returns the applied change.
 
     This is the only code that writes a risk setting (``set_risk``) or lifts a halt
-    (``resume_trading``). Only the Confirm tap reaches it."""
+    (``resume_trading``). Only a Confirm (a tap or a typed yes) reaches it."""
     now_dt = now_dt or _now_dt()
     now = store.iso(now_dt)
     payload = store.loads(proposal["payload_json"], {}) or {}
@@ -1724,7 +1723,7 @@ def apply_change(led, conn, cfg: Config, proposal: dict, *, now_dt=None) -> dict
 def _apply_plan(led, conn, cfg: Config, norm: dict, pid: int, now: str, *, trigger: str) -> dict:
     """Apply one validated plan change (PLAN_KINDS) in the caller's transaction and write
     its ``strategy_change_log`` rows with ``trigger``. The Confirm tap (``owner_confirm``)
-    and an owner turn (``owner_chat``, §10.6) share it. It has no code for a risk setting
+    and an owner turn (``owner_chat``) share it. It has no code for a risk setting
     or the halt, so the owner-turn path cannot reach them."""
     kind = norm["kind"]
     if kind not in PLAN_KINDS:
@@ -1828,7 +1827,7 @@ def _apply_plan(led, conn, cfg: Config, norm: dict, pid: int, now: str, *, trigg
 
 def apply_owner_change(led, conn, cfg: Config, *, change: dict, rationale: str, evidence=None,
                        owner_message_id, turn_owner_ids, role: str, now_dt=None) -> dict:
-    """Apply a plan change at once from the owner's own message in a desk turn (§10.6). No
+    """Apply a plan change at once from the owner's own message in a desk turn. No
     Confirm card: the owner already said it. Runs in the caller's transaction and stores
     the change as an ``applied`` proposal row (origin ``owner``) for the audit trail and the
     follow-up trade. Refused for the analyst, for a message outside this turn, and for a
@@ -1886,7 +1885,7 @@ def _plan_moves(plan: dict, tickers=None) -> list:
 
 
 def check_trade_plan(conn, cfg: Config, proposal: dict) -> None:
-    """At the Approve tap: can the card's plan move still apply (§10.6)? Each name moves by
+    """At the Approve tap: can the card's plan move still apply? Each name moves by
     the difference the card showed. Raises ProposalError when a name left the plan, a raised
     name would pass the per-name limit, or the cash sleeve would fall under 0% or under a
     set ``cash_floor_pct``. Writes nothing: the plan moves only when an order fills."""
@@ -1917,7 +1916,7 @@ def check_trade_plan(conn, cfg: Config, proposal: dict) -> None:
 
 
 def apply_plan_moves(led, conn, proposal: dict, tickers, now: str) -> list:
-    """Move the plan for the names of a sized owner trade whose orders filled (§10.6), in the
+    """Move the plan for the names of a sized owner trade whose orders filled, in the
     caller's transaction. Each name moves by the difference the card showed, so a change
     made after the card still holds; a name sold in full leaves the plan (``exiting``). The
     cash sleeve takes the matching difference, so the plan still sums to 100%. A name moves
@@ -1964,7 +1963,7 @@ def apply_plan_moves(led, conn, proposal: dict, tickers, now: str) -> list:
 
 
 def build_follow_up(led, conn, cfg: Config, change_proposal: dict, *, now_dt=None, yf_price_fn=None) -> dict:
-    """Build the follow-up trade of a confirmed change (§10.4). Returns
+    """Build the follow-up trade of a confirmed change. Returns
     ``{"built": result}``, ``{"waiting": True}`` when the snapshot is stale (the caller
     queues a snapshot job), ``{"none": True}`` when no trade follows, or
     ``{"refused": text}``."""

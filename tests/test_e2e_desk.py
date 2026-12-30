@@ -1,21 +1,19 @@
-"""The whole desk flow on one day, with no LLM and no broker (plan §18.6).
+"""The whole desk flow on one day, with no LLM and no broker.
 
-One temp root on 2026-08-05 ET. The real producers make every row: ``desk-seed``,
-``snapshot-commit``, the monitor, the worker, the tap, the broker runner, the guard and the
-bridge. Two scripts stand in for the models:
+One temp root on 2026-08-05 ET. The real producers make every row. Two scripts stand in for the
+models:
 
   * the analyst script calls ``lib.desk.tools.call`` in a model's order (the job runner seam
     of ``run_worker.Worker``);
   * the broker script plays EXECUTE.md and SNAPSHOT.md (the process runner seam of
-    ``run_broker.Broker``). It writes the ``state/tmp`` files from the captured
-    Robinhood answers with values changed, runs the real ``tick.py`` CLI, and calls
-    ``broker_guard.record_review`` and ``broker_guard.evaluate`` in process for the review
-    hook and the place hook.
+    ``run_broker.Broker``). It writes the ``state/tmp`` files from the captured Robinhood
+    answers with values changed, runs the real ``tick.py`` CLI, and calls
+    ``broker_guard.record_review`` and ``broker_guard.evaluate`` in process.
 
 A ``tick.py`` subprocess does not see the pinned clock of this process. The broker script
-puts a ``sitecustomize.py`` on the child's ``PYTHONPATH``. It reads ``QUIVER_E2E_NOW`` and
-pins ``lib.market`` to the same instant, so the CLI runs on the same day and minute as
-the rest of the flow. Each runbook file gets the pinned time as its modification time.
+puts a ``sitecustomize.py`` on the child's ``PYTHONPATH`` that reads ``QUIVER_E2E_NOW`` and
+pins ``lib.market`` to the same instant. Each runbook file gets the pinned time as its
+modification time.
 
 Run: ``.venv/bin/python tests/test_e2e_desk.py``. It prints ``N passed, M failed``.
 """
@@ -79,7 +77,7 @@ def iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-# --- fixture edits (rule 4: drop entries, change values) -----------------------------
+# --- fixture edits (drop entries, change values) -------------------------------------
 
 def drop_sub_000175(d):
     """``sub_anet`` without the -000175 row of ``filings.recent`` (every column)."""
@@ -135,9 +133,9 @@ def review_answer(fields: dict, price: float, at: str) -> dict:
 
 
 def place_answer(fields: dict, price: float, at: str) -> dict:
-    """The place result: an order object shaped like an ``rh_orders_live`` order, values set
-    to the leg, state ``queued``. Its ``ref_id`` is Robinhood's own value, never the leg's:
-    the ``rh_place`` capture holds 01a16428-ff4c-743b-ada7-1f05229ba861 for client 81e748c5."""
+    """The place result: an order object shaped like an ``rh_orders_live`` order, values set to the
+    leg, state ``queued``. Its ``ref_id`` is Robinhood's own value, never the leg's.
+    """
     o = copy.deepcopy(fx("rh_orders_live")["get_equity_orders"]["data"]["orders"][0])
     rh_ref = str(uuid.uuid5(uuid.NAMESPACE_URL, f"robinhood-order:{fields['ref_id']}"))
     assert rh_ref != fields["ref_id"]
@@ -152,8 +150,9 @@ def place_answer(fields: dict, price: float, at: str) -> dict:
 # --- fakes -------------------------------------------------------------------------
 
 class FakeTransport:
-    """The Telegram seam. Every method answers ``{"ok": true, "result": {"message_id": n}}``
-    (the ``tg`` capture is pending). Records every call."""
+    """The Telegram seam. Every method answers ``{"ok": true, "result": {"message_id": n}}``.
+    Records every call.
+    """
 
     def __init__(self):
         self.calls = []
@@ -270,8 +269,8 @@ class BrokerScript:
             self.guard_log.append(("review", (ok, why)))
             self.step()
             if "second_call" in self.inspect:
-                # Not in the plan row: the same wrong amount while the leg is still checked,
-                # so the amount rule itself is proven (after the allow the re-send rule denies first).
+                # The same wrong amount while the leg is still checked, so the amount rule itself is proven
+                # (after the allow, the re-send rule denies first).
                 bad = dict(fields, dollar_amount=self.inspect["second_call"])
                 self.guard_log.append(("place_bad_amount_checked", self.guard.evaluate(
                     "mcp__robinhood-trading__place_equity_order", bad, env=env)))
@@ -297,7 +296,7 @@ class BrokerScript:
             stream.append({"type": "user", "message": {"content": [{
                 "type": "tool_result", "tool_use_id": f"toolu_{n}", "is_error": False,
                 "content": [{"type": "text", "text": json.dumps(res)}]}]}})
-            # The plan's second place call: the same leg with dollar_amount 98.21.
+            # A second place call: the same leg with dollar_amount 98.21.
             if "second_call" in self.inspect:
                 bad = dict(fields, dollar_amount=self.inspect["second_call"])
                 self.step()
@@ -650,7 +649,7 @@ def flow(r: Results, root, clk: FakeClock) -> None:
     r.ok("4 the second proposal is refused", "already backs proposal #1" in astate.get("propose2", {}).get("_error", ""),
          astate.get("propose2"))
     r.eq("4 one trade proposal", one(led, "SELECT COUNT(*) FROM proposals"), 1)
-    # §6.5: the job's verdict and its card each wrote one forecast, graded later against SPY.
+    # The job's verdict and its card each wrote one forecast, graded later against SPY.
     r.eq("4 the journal: the verdict's forecast and the card's", [tuple(x.values()) for x in rows(
         led, "SELECT source, ticker, p_beat, stance, horizon_days, proposal_id FROM forecasts ORDER BY id")],
          [("verdict", "ANET", 0.6, 1, 90, None), ("proposal", "ANET", None, 1, 90, 1)])

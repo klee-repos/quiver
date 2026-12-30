@@ -1,7 +1,7 @@
 """The PreToolUse policy of the desk agent and the analyst: role allowlist + path confinement.
 
 The desk and the analyst run with ``permission_mode="bypassPermissions"``, so this check is
-the real gate (plan §5.2). It allows a call only when the tool is on the role's allowlist.
+the real gate. It allows a call only when the tool is on the role's allowlist.
 For ``Read``, ``Grep`` and ``Glob`` the realpath of the target must be inside one of
 ``lib/``, ``deploy/``, ``docs/``, ``prompts/``, ``tests/``, or be one of the files
 ``tick.py``, ``config.yaml``, ``EXECUTE.md``, ``SNAPSHOT.md``, ``README.md`` at the repo root.

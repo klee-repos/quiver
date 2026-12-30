@@ -1,23 +1,12 @@
-"""Trade proposals (plan §10.1-§10.2; §18.4 ``test_desk_proposals.py``; §18.9 G7, G9, G10).
+"""Trade proposals.
 
-The test values are the §18.4 header: the TEST_BOOK book (ANET 25 band 5, CEG 15 band 5,
-SGOV 60 cash band 10), buffer $5, ``min_trade_notional`` $5, and the snapshot ANET 2 sh at
-$150.00, CEG 1 at $300.00, SGOV 11 at $100.00, buying power $300.00 (deployable $2,000).
+Test values: the TEST_BOOK book (ANET 25 band 5, CEG 15 band 5, SGOV 60 cash band 10), buffer
+$5, ``min_trade_notional`` $5, and the snapshot ANET 2 sh at $150.00, CEG 1 at $300.00, SGOV 11
+at $100.00, buying power $300.00 (deployable $2,000).
 
-The ledger state comes only from the real producers:
-  * ``seed_desk`` (the real ``desk-seed``) on the SEC captures. The seed sees ``sub_anet``
-    with its newest entries dropped (rule 4), so the real EDGAR sweep then finds the 10-Q
-    0001596532-26-000175 (a ``filing`` event), the 8-K 0001596532-26-000174 (an
-    ``earnings`` event) and the 8-K 0001596532-26-000118 (a ``record`` tier filing).
-  * ``events.load_company`` for TSM and SPCX (candidates, not in the book).
-  * ``snapshot`` (``snapshot-commit`` on ``rh_snap`` with values changed).
-  * ``store.insert_owner_message`` (the bridge), ``events.queue_analysis`` (the monitor),
-    ``tools.t_record_verdict`` and ``findings.record_finding`` (the analyst),
-    ``levels.check_levels`` (the monitor), ``approvals.handle_tap`` (the tap),
-    ``execution.exec_prepare`` / ``exec_check`` / ``build_requote`` (the execute job).
-
-One seeded and swept ledger is made once; each case starts from a copy of it in its own
-``temp_root()``.
+The ledger state comes only from the real producers. The seed sees ``sub_anet`` with its newest
+entries dropped, so the real EDGAR sweep then finds them as new events. One seeded and swept
+ledger is made once; each case starts from a copy of it in its own ``temp_root()``.
 """
 
 from __future__ import annotations
@@ -74,7 +63,7 @@ _TEMPLATE = {}
 
 
 def _drop_new_filings(data):
-    """Rule 4: DROP the 57 newest entries (and the 8-K 5.07 at index 96) of ``sub_anet``."""
+    """Drop the 57 newest entries (and the 8-K 5.07 at index 96) of ``sub_anet``."""
     rec = data["filings"]["recent"]
     for k in rec:
         rec[k] = rec[k][57:96] + rec[k][97:]
@@ -231,8 +220,9 @@ def refusal(fn):
 
 
 class _VerdictCtx:
-    """The members ``tools.t_record_verdict`` reads: ``conn()``, ``job``, ``role`` and
-    ``now()`` (the forecast it writes, plan §6.5)."""
+    """The members ``tools.t_record_verdict`` reads: ``conn()``, ``job``, ``role`` and ``now()``
+    (for the forecast it writes).
+    """
 
     def __init__(self, led):
         self.led = led
@@ -246,7 +236,7 @@ class _VerdictCtx:
         return store.utc_now()
 
 
-# The stated chance that goes with each verdict in these cases (plan §6.5).
+# The stated chance that goes with each verdict in these cases.
 P_OF = {"strengthened": 0.62, "intact": 0.52, "weakened": 0.4, "broken": 0.3}
 
 
@@ -363,7 +353,7 @@ def case_sell():
                  lg)
             r.ok(f"sell: never above held (fraction {f})", lg and lg["quantity"] <= 5.0, lg)
             if f == 1.0:
-                # G10: the exact target (25%), not the band edge (30%: 0.1 sh).
+                # The exact target (25%), not the band edge (30%: 0.1 sh).
                 r.ok("sell: to the exact target, not the band edge (G10)",
                      near(lg["weight_after"], 25.0, 1e-3) and not near(lg["quantity"], 0.1, 1e-3), lg)
     with case() as c:
@@ -446,7 +436,7 @@ def case_order_scale():
         r.ok("order_scale: without the sell the same buy is scaled to $95", b2["scaled"] is True
              and leg(b2, "ANET")["dollars"] == 95.0, b2["legs"])
     with case() as c:
-        # G9: cash_floor_pct 10 (floor $200 at deployable $2,000). Buying power $100, SGOV $1,300.
+        # cash_floor_pct 10 (floor $200 at deployable $2,000). Buying power $100, SGOV $1,300.
         with c.led.connect() as conn:
             desk_settings.write(conn, "cash_floor_pct", 10.0, c.now(), None)
         c.snap(positions={"ANET": 2, "CEG": 1, "SGOV": 13}, buying_power=100.0)
@@ -585,8 +575,8 @@ def case_anti_flip():
         new = c.finding(c.doc_id(ACC_10Q, "10-Q:I-1"), "2026-08-10T14:00:00Z")
         c.at("2026-08-15T14:00:00Z")                 # 10 days after the approval
         c.snap(positions={"ANET": 5, "CEG": 1, "SGOV": 11})
-        # The owner's own request is the reason for an owner trade, so the rule never holds
-        # one back (§10.6). The event trades keep it.
+        # The owner's own request is the reason for an owner trade, so the rule never holds one back.
+        # The event trades keep it.
         e = refusal(lambda: owner_trade(c, ["ANET"], 1.0, evidence=["finding:%d" % old]))
         r.ok("anti_flip: 10 days: an owner sell with only older evidence passes (the owner asked)", e is None, e)
         e10q, _ = _event_ids(c)
@@ -717,7 +707,7 @@ def case_card():
             msgs = notify.render_trade_card(proposals.trade_card_model(conn, b))
         txt = " ".join(msgs)
         plain = html.unescape(re.sub(r"<[^>]+>", "", txt))
-        # Owner, 2026-11-09: a short table, one line per order, no wall of text.
+        # The card is a short table, one line per order.
         r.ok("card: one short message", len(msgs) == 1 and len(plain) < 400, msgs)
         r.ok("card: the orders sit in a <pre> table", "<pre>" in txt, txt)
         for s in ("Buy  ANET    $200.00  15.0% → 25.0%", "Reply yes or tap Approve.", "Open until 4:00 PM ET."):
@@ -1081,11 +1071,11 @@ def case_requote_copy():
                  and new["parent_change_id"] == ch["proposal_id"], (new, old))
 
 
-# --- owner_sized (§10.6: the plan follows the owner's trade) ---------------------------------
+# --- owner_sized: the plan follows the owner's trade ---------------------------------
 
-# The 2026-11-04 failure, on the test book: cash is $1,160 (58% of $2,000) and the plan keeps
-# 60% in cash, so the plan's cash rule leaves no money for any buy. ANET 3.4 sh at $150 is
-# $510 (25.5%, plan 25%), CEG 1.1 sh at $300 is $330 (16.5%, plan 15%).
+# Cash is $1,160 (58% of $2,000) and the plan keeps 60% in cash, so the plan's cash rule
+# leaves no money for any buy. ANET 3.4 sh at $150 is $510 (25.5%, plan 25%), CEG 1.1 sh at
+# $300 is $330 (16.5%, plan 15%).
 SIZED = {"positions": {"ANET": 3.4, "CEG": 1.1}, "buying_power": 1160.0, "equity": 2000.0}
 
 
@@ -1111,8 +1101,8 @@ def book_of(c):
 
 def case_owner_sized():
     with case() as c:
-        # The old way: ANET is under its plan (3.2 sh = 24%) and cash is $1,190 (59.5%, plan 60%).
-        # A plan-rule buy toward the plan finds no cash, and the refusal now says so.
+        # ANET is under its plan (3.2 sh = 24%) and cash is $1,190 (59.5%, plan 60%): a plan-rule buy
+        # finds no cash, and the refusal says so.
         c.snap(positions={"ANET": 3.2, "CEG": 1.1}, buying_power=1190.0, equity=2000.0)
         e = refusal(lambda: drift_trade(c, ["ANET"]))
         r.ok("owner_sized: repro: the plan's cash rule leaves no money, and the reason names the cash",
@@ -1121,7 +1111,7 @@ def case_owner_sized():
         r.eq("owner_sized: the owner's $10 buy goes through; it stays under the plan, so the plan does not move",
              (leg(b0, "ANET")["dollars"], b0["plan"]), (10.0, None))
         c.snap(**SIZED)
-        # The new way: the owner's sized buy goes through, and the plan follows it.
+        # The owner's sized buy goes through, and the plan follows it.
         b = sized(c, [{"ticker": "ANET", "buy_dollars": 80}])
         lg = leg(b, "ANET")
         r.eq("owner_sized: buy $80 of ANET -> one $80 buy leg", (len(b["legs"]), lg["side"], lg["dollars"]),
@@ -1299,8 +1289,7 @@ def case_owner_sized():
 
 
 def case_owner_sized_requote():
-    """A requote keeps the owner's size (the 2026-11-04 review): ANET is 15% against a 25% plan,
-    the owner buys $20, and ANET moves 3.3% before the check."""
+    """A requote keeps the owner's size when ANET moves 3.3% before the check."""
     moved = {"ANET": 155.0, "CEG": 300.0, "SGOV": 100.0}
     with case(at="2026-08-05T14:30:00Z") as c:
         c.snap()
@@ -1334,9 +1323,11 @@ def case_owner_sized_requote():
 
 
 def case_order_types():
-    """Limit and stop orders the owner names (2026-11-09): whole shares, the owner's prices,
-    day or till cancelled. ANET $150, CEG $300; ANET 1 and CEG 1.1 shares, $1,160 cash, so ANET
-    has room under the 30% limit per name."""
+    """Owner limit and stop orders: whole shares, the owner's prices, day or till cancelled.
+
+    ANET $150, CEG $300; ANET 1 and CEG 1.1 shares, $1,160 cash, so ANET has room under the 30%
+    limit per name.
+    """
     with case() as c:
         c.snap(positions={"ANET": 1.0, "CEG": 1.1}, buying_power=1160.0, equity=1640.0)
         b = sized(c, [{"ticker": "ANET", "buy_dollars": 300, "type": "limit", "limit_price": 145}])

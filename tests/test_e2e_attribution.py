@@ -1,23 +1,15 @@
 #!/usr/bin/env python3
-"""E2E — the factor-attribution diagnostic, driven through the REAL CLI.
+"""E2E: the factor-attribution diagnostic through the REAL CLI, on a temp ledger.
 
-Proves the four properties that make this a diagnostic rather than a gate:
-  A. it RECOVERS a known beta end-to-end from a seeded ledger + a seeded sidecar;
-  B. it REFUSES rather than guesses on a starved ledger, a stale sidecar, or a
-     corrupt one -- always exit 0, always a stated reason, never a traceback;
-  C. it emits NO verdict / threshold / p-value key, at any sample size;
-  D. it is INVISIBLE to the trading path: importing the consumers of plan §14.10
-     (lib/sizing.py, lib/memory.py, lib/desk/proposals.py, lib/desk/execution.py)
-     never pulls it in, `build_trade` output is identical with and without the
-     sidecar present, and running it mutates no ledger row.
+  A. it recovers a known beta from a seeded ledger and sidecar;
+  B. it refuses a starved ledger or a stale or corrupt sidecar (exit 0, a stated reason,
+     never a traceback);
+  C. it emits no verdict, threshold or p-value key, at any sample size;
+  D. it is invisible to the trading path.
 
-Every case runs against a TEMP ledger. Nothing here may write to state/ledger.db:
-a snapshot writes the day's baseline, which would insert a fabricated row into
-the very equity series this feature regresses on.
-
-Offline: the factor sidecar is written directly as a fixture, so no case here
-touches the network. (`factors-fetch` is the only networked path and is exercised
-by the operator, not by this suite.)
+Nothing here may write to state/ledger.db: a snapshot writes the day's baseline, which would
+add a false row to the equity series the diagnostic regresses on. Offline: the factor sidecar
+is written directly; ``factors-fetch`` is the only networked path.
 """
 from __future__ import annotations
 
@@ -66,17 +58,14 @@ def _run(workdir: Path, db: Path, cfg: Path, *args, timeout=180):
     return proc, parsed
 
 
-# The sidecar lives in a TEMP dir via QUIVER_FACTORS_PATH. Writing to the real
-# state/tmp/factors.json would clobber the operator's live scratch file -- which it
-# did once during development, silently starving a real run down to one holding.
+# The sidecar lives in a temp dir (QUIVER_FACTORS_PATH): writing state/tmp/factors.json
+# would clobber the operator's live file.
 SIDECAR = Path(tempfile.mkdtemp(prefix="quiver-attr-sidecar-")) / "factors.json"
 
 
-# The build driver for block D. It runs in a fresh interpreter (argv[1] is a label only),
-# pins the clock inside the 2026-08-05 session, builds the drift proposal and prints one JSON
-# line. ref_ids are UUIDs, so they are replaced by their position before the comparison.
-# (The seed helper imports tick, which imports attribution, so the import check of block D
-# runs on the consumers alone, not here.)
+# The block D build driver: a fresh interpreter builds the drift proposal and prints one JSON
+# line, with UUID ref_ids replaced by position. The import check cannot run here: seeding
+# imports tick, which imports attribution.
 _BUILD_DRIVER = r"""
 import json, os, sys
 sys.path.insert(0, os.getcwd()); sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
@@ -134,11 +123,10 @@ def _synthetic_series(n_days: int, beta: float, seed: int = 5):
 
 
 def _seed_book(db: Path, holdings: dict):
-    """Seed an active goal + target book into a TEMP ledger.
+    """Seed an active goal and target book into a TEMP ledger.
 
-    Without this, cfg.strategy is None in a tempdir (config.py resolves
-    strategy.yaml relative to the CONFIG file's parent), so bottom_up returns a
-    stub and every assertion about the PRIMARY estimate passes vacuously.
+    Without it ``bottom_up`` returns a stub and every assertion on the primary estimate passes
+    vacuously.
     """
     from lib.ledger import Ledger
     led = Ledger(str(db))
@@ -155,12 +143,8 @@ def _seed_book(db: Path, holdings: dict):
 
 
 def _seed_curve(db: Path, dates, series, beta: float, seed: int = 9):
-    """Insert a real day_baseline curve into a TEMP ledger.
-
-    Case C is only meaningful if top_down actually produces a Fit -- with an empty
-    ledger it short-circuits to {"ok": false} and as_dict() is never called, so a
-    banned key added to the Fit payload would go unseen. (That exact vacuity was
-    caught by mutation testing: injecting a "verdict" key still passed.)
+    """Insert a day_baseline curve into a TEMP ledger, so ``top_down`` produces a Fit and case C
+    scans a real payload.
     """
     import numpy as np
     from lib.ledger import Ledger
@@ -177,7 +161,6 @@ def _seed_curve(db: Path, dates, series, beta: float, seed: int = 9):
 
 
 def main():
-    # No live-state backup needed: the sidecar is a temp file (see SIDECAR).
     _run_cases()
 
 
@@ -214,9 +197,8 @@ def _run_cases():
         ok("A: recovers the injected beta=1.35 within 0.05 (in-process)",
            abs(bb["beta_book"] - 1.35) < 0.05, bb["beta_book"])
 
-        # THE SAME ASSERTION THROUGH THE REAL CLI. Without this the whole bottom-up
-        # path -- book resolution, the per-ticker date intersection, mkt_for_ticker
-        # -- is covered by zero assertions: sign-flipping it left the suite green.
+        # The same assertion through the real CLI: the only cover for book resolution, the per-ticker
+        # date intersection and mkt_for_ticker.
         cli_bu = (out or {}).get("bottom_up") or {}
         ok("A: CLI resolved the book from the seeded ledger goal",
            (out or {}).get("book_source") == "ledger_goal", (out or {}).get("book_source"))
@@ -316,9 +298,8 @@ def _run_cases():
            "not a gate" in str((out or {}).get("basis", "")).lower(), out.get("basis") if out else None)
 
     # ---------- D. invisible to the trading path -----------------------------
-    # tick.py legitimately imports attribution (it owns the subcommand), so the check is
-    # the CONSUMER list of plan §14.10, each in its own interpreter: the sizing math, the
-    # memory scorecard, the proposal builder and the execution path.
+    # tick.py imports attribution (it owns the subcommand), so the check covers the trading
+    # consumers, each in its own interpreter: sizing, scorecard, proposal builder, execution.
     consumers = ("lib.sizing", "lib.memory", "lib.desk.proposals", "lib.desk.execution")
     for mod in consumers:
         pr = subprocess.run([PY, "-c", f"import sys, {mod}; "

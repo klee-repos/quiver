@@ -1,4 +1,4 @@
-"""The EDGAR client, the SEC ticker map, and ``load_company`` (plan §7.1, §7.2, §7.7).
+"""The EDGAR client, the SEC ticker map, and ``load_company``.
 
 Each case is a ``case_*`` function in ``CASES``. Run: .venv/bin/python tests/test_desk_ingest.py
 """
@@ -18,7 +18,7 @@ from lib.desk import edgar  # noqa: E402
 r = Results("desk-ingest")
 UA = "Quiver test@example.com"
 ANET = "0001596532"
-# The value SEC sent for company_tickers.json (docs/desk_research/research_data_sources.md:42).
+# The Last-Modified value SEC sent for company_tickers.json.
 CO_LAST_MODIFIED = "Mon, 26 Oct 2026 21:11:03 GMT"
 
 
@@ -147,8 +147,7 @@ def case_retry():
 
 
 def case_broken_answer():
-    """A cut-off or garbled answer through the real ``default_opener`` (a local server): the
-    client retries it, then raises ``EdgarError``."""
+    """A cut-off or garbled answer is retried, then raises ``EdgarError``."""
     import socket
     import threading
 
@@ -180,8 +179,7 @@ def case_broken_answer():
 
 
 def case_broken_exhibit_index():
-    """The exhibit index of an 8-K that needs it for its tier is cut off on every try. The
-    sweep leaves the filing unsaved, and a later sweep makes its event."""
+    """An 8-K whose exhibit index stays cut off is left unsaved; a later sweep makes its event."""
     from desk_fakes import seams, seed_desk
     from test_desk_events import Routes, anet_drop, edit_recent, event_by_key, recent_index, settings_of
     from lib.desk import events
@@ -355,7 +353,7 @@ def case_resolve():
 
 
 
-# --- load_company (§7.7): the real ``events.load_company`` over the SEC captures --------
+# --- load_company: the real ``events.load_company`` over the SEC captures --------------
 
 LOAD_NOW = "2026-10-28T14:00:00Z"          # a Wednesday session, after every captured filing
 AV_KEY = "TESTKEY"
@@ -413,7 +411,7 @@ def counts(led, ticker):
 
 
 def expected_anet():
-    """The three filings §7.7 step 3 picks, computed from the submissions capture."""
+    """The three filings load_company picks, computed from the submissions capture."""
     rec = edgar.recent_filings(fx("sub_anet"))
     annual = max((f for f in rec if f["form"] in ("10-K", "20-F", "40-F")), key=lambda f: f["filed_date"])
     tenq = max((f for f in rec if f["form"] == "10-Q" and f["filed_date"] > annual["filed_date"]),

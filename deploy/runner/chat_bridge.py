@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The desk chat bridge: the owner's Telegram chat on the telegrammar library (plan §4).
+"""The desk chat bridge: the owner's Telegram chat on the telegrammar library.
 
 ``quiver-chat.service`` runs this always. It is the only process that polls the bot token.
 telegrammar (``Chat``) owns the long poll, the turns (one ``claude -p`` per turn, the desk
 tools over MCP), the bubbles, the reactions and the taps. This file holds the desk's part:
-``DeskTools``, the hooks, and the shared builder of ``run`` and ``ask``. The walls (plan §13):
+``DeskTools``, the hooks, and the shared builder of ``run`` and ``ask``. The walls:
   1. The unit hides the Robinhood config and /etc/quiver at the kernel level.
   2. The desk agent has typed tools and web search. No shell, no file tool, no broker tool.
      The runtime proves the tool list at the start of each turn.
@@ -23,7 +23,7 @@ runs a text once more after the restart; a duplicate update is dropped. Each own
 also mirrored to the ledger ``chat_messages`` table (``on_message``), and a turn marks its
 rows ``delivered_to_session=1`` when it ends (``after_reply``).
 
-The agenda (plan §4.8, ``lib/desk/agenda.py``): background work waits on the agenda, and
+The agenda (``lib/desk/agenda.py``): background work waits on the agenda, and
 the bridge brings up one item at a time. When no owner text waits, ``next_turn`` opens the
 next item if the owner is free, and the desk turn gets a ``<bring_up>`` block. The desk
 tells the owner about it; then the bridge sends the item's cards. The next item comes up
@@ -71,7 +71,8 @@ _ITEM_SOURCE = {"report": "analyst", "failure": "analyst", "drift": "monitor", "
 # The desk tools of the chat: every desk tool but `say` and `react` (library bubbles and
 # reactions replace them).
 _DROPPED = ("say", "react")
-# Desk tools that write. After one runs, a stopped turn is not run again (P1).
+# Desk tools outside tools.READ_TOOLS that write nothing. A turn that ran any other
+# non-read tool is not run again after it stops.
 _READ_ONLY = ("plan_trade",)
 
 OFFLINE = "I was offline when you tapped. Tap again."
@@ -85,8 +86,6 @@ HELP = ("I'm your desk. Ask me about the book, a company, a filing, or a trade. 
         "Nothing trades unless you approve it: tap Approve or say yes. /status, /clear, /stop.")
 NOT_AUTHORIZED = "Not authorized. Your chat id is {chat_id}."
 
-# One renderer for every model text that the outbox sends (an agenda item as written):
-# lib.desk.outbox.render_model_text.
 _to_telegram_html = render_model_text
 
 
@@ -96,7 +95,7 @@ def _esc(text) -> str:
 
 
 def classify_error(text: str) -> str:
-    """``auth``, ``limit`` or ``other`` for an error text (§4.7)."""
+    """``auth``, ``limit`` or ``other`` for an error text."""
     low = str(text or "").lower()
     if any(m in low for m in ("spend limit", "usage limit", "rate limit", "limit reached", "credit balance")):
         return "limit"
@@ -120,8 +119,8 @@ def _dry_transport(log):
 
 class DeskTools(Toolbox):
     """The desk's tools and hooks for telegrammar. Each desk tool keeps its schema and its
-    handler in ``lib/desk/tools.py``; this class only wraps them. The class lives here, in
-    the one file that may import ``lib.desk.approvals`` (wall W4)."""
+    handler in ``lib/desk/tools.py``; this class only wraps them. It lives here, in the one
+    file that may import ``lib.desk.approvals``."""
 
     memory_tools = True
 
@@ -202,14 +201,14 @@ class DeskTools(Toolbox):
         if res.get("is_error"):
             raise Refuse(text)
         if name not in _READ_ONLY and name not in dtools.READ_TOOLS:
-            # A desk tool wrote: a stopped turn must not run again after a restart (P1).
+            # A desk tool wrote: a stopped turn must not run again after a restart.
             self.acted(None, f"Before that stopped, I ran {name.replace('_', ' ')}.")
         try:
             return json.loads(text)
         except ValueError:
             return text
 
-    # --- intake (§4.1) ------------------------------------------------------------
+    # --- intake -------------------------------------------------------------------
     def _mirror_owner(self, msg):
         """Store the owner text in ledger ``chat_messages``. Returns (fresh, delivered)."""
         from lib.desk import store
@@ -234,7 +233,7 @@ class DeskTools(Toolbox):
         fresh, delivered = self._mirror_owner(msg)
         self._owner_act()
         if not fresh:
-            # The old bridge stored it: a delivered row needs no turn; an undelivered one runs.
+            # Already stored: a delivered row needs no turn; an undelivered one runs.
             return bool(delivered)
         return self.decide_words(msg)
 
@@ -248,7 +247,7 @@ class DeskTools(Toolbox):
             c.execute("UPDATE chat_messages SET delivered_to_session=1 WHERE chat_id=? AND tg_message_id=?",
                       (str(msg.chat_id), int(msg.message_id)))
 
-    # --- commands (§4.3 step 3) ----------------------------------------------------
+    # --- commands ------------------------------------------------------------------
     @command("status", "the desk, the agenda and the broker")
     def cmd_status(self, args, msg):
         self._command_row(msg)
@@ -257,8 +256,8 @@ class DeskTools(Toolbox):
     def _clear(self, msg):
         self._command_row(msg)
         if self.memory is not None:
-            # A fresh conversation: the chat.db history goes; the memories, the ledger
-            # chat log and the research stay. telegrammar has no public call for it.
+            # Fresh conversation: only the chat.db history goes (memories, the ledger chat log
+            # and research stay). telegrammar has no public call for it.
             self.memory._db().execute("DELETE FROM messages")
         return CLEARED
 
@@ -310,7 +309,7 @@ class DeskTools(Toolbox):
                   else "Robinhood login: no snapshot job yet.")]
         return " ".join(parts)
 
-    # --- the turn input (§4.3) ------------------------------------------------------
+    # --- the turn input -------------------------------------------------------------
     def desk_updates(self):
         with self.led.connect() as c:
             return [dict(r) for r in c.execute(
@@ -343,7 +342,7 @@ class DeskTools(Toolbox):
             lines = agenda.block_lines(agenda.view(c, now))
             rules = learning.rule_lines(learning.active_rules(c))
             lessons = learning.lesson_lines(learning.lessons_for(c, scope="desk", limit=learning.DESK_LESSONS))
-        # The owner's rules and the desk's lessons (plan §6.5) come in every turn.
+        # The owner's rules and the desk's lessons come in every turn.
         if rules:
             parts.append("<owner_rules>")
             parts.extend(_esc(x) for x in rules)
@@ -393,7 +392,7 @@ class DeskTools(Toolbox):
         self._update_ids = [u["id"] for u in updates]
         return self.blocks(updates)
 
-    # --- the agenda (§4.8) ------------------------------------------------------------
+    # --- the agenda ----------------------------------------------------------------
     def next_turn(self):
         if self.dry:
             return None
@@ -404,7 +403,7 @@ class DeskTools(Toolbox):
         return NextTurn("\n".join(self.bring_up_lines(item)), token=item)
 
     def agenda_next(self):
-        """Open the next agenda item when the owner is free, else None (§4.8). The owner is
+        """Open the next agenda item when the owner is free, else None. The owner is
         free when no tap is in progress, no hold is set, no trade of a tap is still at the
         broker, and the owner's last act is old enough: ``AGENDA_AFTER_TAP_S`` after a tap,
         ``AGENDA_QUIET_S`` after a message and the desk's reply. With no item open, a fresh
@@ -460,7 +459,7 @@ class DeskTools(Toolbox):
         return any(x["priority"] == agenda.NOW for x in agenda.due(c, store.iso(now_dt)))
 
     def agenda_recover(self):
-        """At start: an open item the owner never saw goes back in line (§4.8)."""
+        """At start: an open item the owner never saw goes back in line."""
         from lib.desk import agenda
         with self.led.connect() as c:
             back = agenda.recover(c)
@@ -469,7 +468,7 @@ class DeskTools(Toolbox):
         return back
 
     def after_turn(self, owners, item, failed):
-        """The agenda after a turn (§4.8). The open item counts as seen. An open item with no
+        """The agenda after a turn. The open item counts as seen. An open item with no
         pending card closes when the owner wrote after it came up: it needed no decision."""
         from lib.desk import agenda, store
         now = store.now_iso()
@@ -482,10 +481,10 @@ class DeskTools(Toolbox):
                 agenda.close(c, op["id"], reason="the owner wrote after it came up; it needed no decision", now=now)
                 self.log({"event": "agenda_closed", "items": [[op["id"], "answered"]]})
 
-    # --- after the reply (§4.4) --------------------------------------------------------
+    # --- after the reply -------------------------------------------------------------
     def after_reply(self, send, failed) -> bool:
         """The cards and Python notes the desk's tools made go after its last bubble, so the
-        card is the newest message (plan §10.6). They go even after an error or a /stop: a
+        card is the newest message. They go even after an error or a /stop: a
         proposed card the owner never sees could never be tapped."""
         from lib.desk import agenda, store
         t = self.turn
@@ -508,7 +507,7 @@ class DeskTools(Toolbox):
         owners = self._owner_rows(owner_ids)
         self.after_turn(owners, item, failed)
         if not t.crashed:
-            # A crashed turn leaves its owner rows undelivered (the old bridge did the same).
+            # A crashed turn leaves its owner rows undelivered.
             with self.led.connect() as c:
                 ids = [o["id"] for o in owners] + list(self._update_ids)
                 c.executemany("UPDATE chat_messages SET delivered_to_session=1 WHERE id=?", [(i,) for i in ids])
@@ -593,8 +592,8 @@ class DeskTools(Toolbox):
 
     def start_ticker(self, stop, every_s=RELEASE_EVERY_S):
         """The loop makes no poll while a turn runs, so on_poll waits for the turn. This
-        thread runs the same work every ``every_s``, also during a turn, as the old agenda
-        loop did: a held order goes at its send time, and its card loses Cancel then."""
+        thread runs the same work every ``every_s``, also during a turn: a held order goes at
+        its send time, and its card loses Cancel then."""
         def loop():
             while not stop.wait(every_s):
                 self.on_poll()
@@ -603,7 +602,7 @@ class DeskTools(Toolbox):
         return th
 
     def release_held(self):
-        """Wake the broker for each held execute job whose send time came (§10.5 check 4).
+        """Wake the broker for each held execute job whose send time came.
         The card loses its Cancel button, and the broker watch starts. ``released`` keeps
         one wake per job; after a restart a due job gets one more wake, which is harmless."""
         from lib.desk import store
@@ -647,7 +646,7 @@ class DeskTools(Toolbox):
                 out.append(pid)
         return out
 
-    # --- taps (§4.6) -----------------------------------------------------------------------
+    # --- taps -------------------------------------------------------------------------------
     def on_tap(self, data, tap) -> bool:
         """A tap on a desk button. telegrammar checked the owner and the chat
         (``tap_authorised``); ``approvals.handle_tap`` checks them again, with the message,
@@ -666,8 +665,8 @@ class DeskTools(Toolbox):
         try:
             res = approvals.handle_tap(self.led, self.runtime.cfg, callback_data=data, from_id=tap.from_id,
                                        chat_id=tap.chat_id, message_id=tap.message_id, owner_ids=self.owner_ids)
-            # A tap that leaves the card as it was answers with a popup: a toast is gone in two
-            # seconds, and the owner reads a refused tap as a dead button.
+            # A tap that leaves the card unchanged answers with a popup: a two-second toast
+            # makes a refused tap look like a dead button.
             alert = bool(res.get("alert") or (not res.get("label") and not res.get("buttons")))
             tap.answer(str(res["answer"])[:200], alert=alert)
             self._after_decision(res, tap.message_id)
@@ -723,14 +722,13 @@ class DeskTools(Toolbox):
             label = f"Replaced by #{p['superseded_by']}" if p.get("superseded_by") else "Replaced"
             self.box.set_label(p["tg_message_id"], label)
 
-    # --- decisions in words (owner, 2026-11-09) -------------------------------------
+    # --- decisions in words ---------------------------------------------------------
     def decide_words(self, msg) -> bool:
-        """A typed "yes, approve" or "cancel" on a card. Python reads the words
-        (``approvals.handle_words``). A message that is only the decision ends here: it gets a
-        reaction and no desk turn. A message with more in it ("approve it, and what about
-        NVDA") is decided here, then the desk answers the rest. Returns True when the desk
-        has nothing left to answer. In a private chat the chat id is the owner's user id
-        (telegrammar ``authorised``)."""
+        """A typed "yes, approve" or "cancel" on a card; Python reads the words
+        (``approvals.handle_words``). A message that is only the decision ends here: a
+        reaction and no desk turn. A message with more in it is decided here, then the desk
+        answers the rest. Returns True when the desk has nothing left to answer. In a private
+        chat the chat id is the owner's user id (telegrammar ``authorised``)."""
         from lib.desk import approvals, store
         res = approvals.handle_words(self.led, self.runtime.cfg, chat_id=msg.chat_id,
                                      owner_message_id=int(msg.message_id), from_id=msg.chat_id,
@@ -794,7 +792,7 @@ class DeskTools(Toolbox):
             c.execute("UPDATE chat_messages SET reaction=?, reacted_at=? WHERE chat_id=? AND tg_message_id=?",
                       (emoji, store.now_iso(), str(chat_id), int(message_id)))
 
-    # --- failures (§4.7) ----------------------------------------------------------------
+    # --- failures ---------------------------------------------------------------------
     def on_error(self, exc):
         """A failed turn: log it, page on a login failure, and give the owner's line. An
         agenda turn gets no line (the bridge sends the item as written). A stop gets the
@@ -827,7 +825,7 @@ class DeskTools(Toolbox):
 # --- the builder (run and ask) -----------------------------------------------------------
 
 def child_env(runtime) -> dict:
-    """The env that each `claude` child gets on top of the scrubbed env (agent.py:180-181)."""
+    """The env that each `claude` child gets on top of the scrubbed env."""
     from lib.desk import agent
     env = {"CLAUDE_CONFIG_DIR": agent.DESK_CONFIG_DIR, "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false"}
     if runtime.config_dir and runtime.config_dir != agent.DESK_CONFIG_DIR and \
@@ -917,8 +915,8 @@ def build(runtime, secrets, *, telegram=True, led=None, transport=None, page=Non
 def seed_history(chat) -> int:
     """At first start, when chat.db has no rows: copy the last day of ledger ``chat_messages``
     into chat.db, so the first turn has history. An owner row also gets an intake row with
-    its Telegram id, so a re-delivered update is dropped: ``answered`` when the old bridge
-    delivered it, ``queued`` (it runs once) when not. telegrammar has no public call for it."""
+    its Telegram id, so a re-delivered update is dropped: ``answered`` when it was already
+    delivered, ``queued`` (it runs once) when not. telegrammar has no public call for it."""
     from lib.desk import store
     tools = chat.tools
     mem = chat.memory
@@ -951,7 +949,7 @@ def seed_history(chat) -> int:
 
 
 def ask(text, *, runtime=None, secrets=None, deny_tools=False, claude_bin=None) -> int:
-    """One desk turn in the terminal (P2): the same builder as ``run``, no Telegram, no
+    """One desk turn in the terminal: the same builder as ``run``, no Telegram, no
     agenda, no ledger marks. Exits non-zero when the turn failed."""
     from lib.desk import agent
     runtime = runtime or agent.Runtime.from_env()

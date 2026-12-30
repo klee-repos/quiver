@@ -23,8 +23,6 @@ telegrammar==0.2.1
   `update.sh` sees the lock file change and runs `pip install -r requirements.lock.txt`, which
   fetches the new version from PyPI. The offline healthcheck (`telegrammar` check) fails when
   the installed version differs from the pin.
-- **A fresh box:** `setup.sh` installs the lock file, so it fetches telegrammar like every
-  other package. Nothing is copied by hand.
 - **A rollback:** `git revert` the pin change and deploy again. PyPI keeps every release.
 
 ## Errors and alerts

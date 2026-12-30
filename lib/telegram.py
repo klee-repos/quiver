@@ -1,35 +1,24 @@
 """The Telegram network path: alert pages, desk messages, cards and the bridge's Bot API calls.
 
-``send_message`` ships the halt / auth_error / error pages (``runner_common._maybe_alert``
-and ``tick.py send-test``). ``api`` makes the calls ``send_message`` cannot: inline
-keyboards, replies, reactions, chat actions, callback answers, button edits and
-``getUpdates``. ``lib/desk/outbox.py`` and ``deploy/runner/chat_bridge.py`` use it.
+``send_message`` sends the halt / auth_error / error pages. ``api`` makes the calls it cannot:
+inline keyboards, replies, reactions, chat actions, callback answers, button edits and
+``getUpdates``.
 
-INVARIANT — read before importing this anywhere:
-  * No research module imports this (``tests/test_e2e_alerts.py`` block J and the W2 wall
-    test enforce it). ``tick.py`` imports it LOCALLY inside its send function so
-    ``import tick`` stays clean.
-  * ``lib/notify`` stays a pure renderer (it produces the Telegram-HTML string). This module
-    is the only place that touches the Telegram network, and it is best-effort:
-    ``send_message`` NEVER raises — a transport/DNS/TLS/4xx/5xx/parse failure is captured into
-    a result dict so a send failure can never change a tick's exit code.
+INVARIANTS:
+  * No research module imports this. ``tick.py`` imports it LOCALLY inside its send function
+    so that ``import tick`` stays clean.
+  * This is the only module that touches the Telegram network, and ``send_message`` NEVER
+    raises: a send failure never changes a tick's exit code.
 
-Telegram specifics this module owns (the "restructure for Telegram" contract):
-  * the 4096-char hard cap — ``send_message`` splits ``text`` into ≤``_CHUNK`` pieces on line
-    boundaries (an over-long single line is hard-split), so nothing is silently dropped;
-  * HTML with a per-chunk PLAINTEXT fallback — a chunk is first POSTed with ``parse_mode=HTML``;
-    if Telegram rejects the entities (a 400) it is re-POSTed as plain text, so a stray
-    ``<``/``&`` never loses the whole message;
-  * partial-delivery dedup semantics — ``ok`` (the flag the callers use to write the dedup
-    row) tracks ONLY the PRIMARY (first) chat id receiving all its chunks. A blocked/kicked
-    SECONDARY chat sets ``partial`` but does NOT flip ``ok`` — otherwise one dead extra chat
-    would keep the ``(date,kind,stage)`` notifications row unwritten and re-spam the healthy
-    primary on every hourly tick. (The email path returns one batch ``ok`` for the whole
-    recipient list, so it never regresses this way; per-chat ``ok=all-chats`` would.)
+Telegram specifics:
+  * 4096-char hard cap: ``send_message`` splits at line boundaries into pieces of ``_CHUNK``
+    or less, so nothing is dropped.
+  * HTML, with a per-chunk PLAINTEXT fallback when Telegram rejects the entities (400).
+  * ``ok`` (callers write the dedup row on it) tracks ONLY the first chat id. A blocked
+    secondary chat sets ``partial`` but does not clear ``ok``, or one dead chat would re-send
+    to the healthy one on every run.
 
-No third-party deps (stdlib ``urllib``) so the systemd-sandboxed Python process needs nothing
-extra. Set ``QUIVER_TELEGRAM_DISABLE=1`` to short-circuit the actual POST (used by the offline
-tests to exercise chunking/formatting/dedup with zero network).
+Stdlib only. ``QUIVER_TELEGRAM_DISABLE=1`` skips the actual POST (offline tests).
 """
 
 from __future__ import annotations
@@ -75,10 +64,9 @@ def _recipients(chat_ids) -> list:
 
 
 def resolve_env(env=None) -> tuple:
-    """The ops callers' shared cred lookup: resolve ``(token, [chat_id,...])`` from the process
-    env. Chat ids come from ``TELEGRAM_ALERT_CHAT_IDS`` (optional alert-only override) else
-    ``TELEGRAM_ALLOWED_CHAT_IDS`` — the var the chat bridge + box provisioning already set, so no
-    NEW secret is needed to turn alerts on. Pure/total (never raises)."""
+    """``(token, [chat_id, ...])`` from the environment. Chat ids come from
+    ``TELEGRAM_ALERT_CHAT_IDS`` (optional, alerts only), else ``TELEGRAM_ALLOWED_CHAT_IDS``.
+    Never raises."""
     e = env if env is not None else os.environ
     token = (e.get("TELEGRAM_BOT_TOKEN") or "").strip()
     raw = ((e.get("TELEGRAM_ALERT_CHAT_IDS") or "").strip()
@@ -87,9 +75,8 @@ def resolve_env(env=None) -> tuple:
 
 
 def _chunks(text: str, limit: int = _CHUNK) -> list:
-    """Split ``text`` at line boundaries so an HTML tag is never cut across two messages
-    on the common path; an over-long single line is hard-split as a last resort. Ported
-    from the proven ``deploy/runner/chat_bridge.py`` transport."""
+    """Split ``text`` at line boundaries so an HTML tag is not cut across two messages; an
+    over-long single line is hard-split as a last resort."""
     out, buf, cur = [], [], 0
     for ln in str(text or "").split("\n"):
         while len(ln) > limit:  # a single over-long line: hard-split
@@ -221,8 +208,8 @@ def send_message(*, token: str, chat_ids, text: str, parse_mode: str = "HTML",
 
     chunks = _chunks(text, _CHUNK)
 
-    # Offline escape hatch for tests: build everything, send nothing. ok=True so the dedup
-    # row still gets written on the offline path (mirrors lib/mailer's disabled return).
+    # Offline hatch for tests: build everything, send nothing. ok=True so the dedup row is
+    # still written.
     if _disabled():
         return {"ok": True, "partial": False, "disabled": True, "sent": 0,
                 "chunks": len(chunks), "chat_ids": recips}

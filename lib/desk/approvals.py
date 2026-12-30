@@ -1,8 +1,8 @@
-"""The tap: the ONLY code path that moves a proposal to ``approved`` or ``applied`` (plan §10.5).
+"""The tap: the ONLY code path that moves a proposal to ``approved`` or ``applied``.
 
 ``handle_tap`` runs when the owner taps a button on a proposal card. It is pure Python
 and takes well under a second. No model tool can reach it: only
-``deploy/runner/chat_bridge.py`` imports this module (the W4 test enforces this).
+``deploy/runner/chat_bridge.py`` may import this module.
 
 Checks, in order; the first failure answers the tap and stops:
   1. ``callback_data`` is ``p:<id>:<nonce>:<a|r>``; ``from.id`` is an owner; the chat id and
@@ -16,8 +16,8 @@ Checks, in order; the first failure answers the tap and stops:
      is held to ``market.held_send_et`` (10 minutes after the next open). The card then
      shows Cancel until that time.
   5. One conditional UPDATE claims it. A second tap changes zero rows.
-  6. A trade: in the same transaction the plan move of a sized owner trade is checked
-     (§10.6), the legs become ``approved``, and one ``execute`` broker job is queued. A change: it is
+  6. A trade: in the same transaction the plan move of a sized owner trade is checked,
+     the legs become ``approved``, and one ``execute`` broker job is queued. A change: it is
      applied in the same transaction.
 
 The caller sends what the result names: the callback answer, the new button label, the
@@ -90,7 +90,7 @@ def held_send_et(now_dt):
 
 def handle_tap(led, cfg: Config, *, callback_data: str, from_id, chat_id, message_id,
                owner_ids, now_dt=None, yf_price_fn=None) -> dict:
-    """Run the §10.5 checks and, when they pass, claim and act. Returns the result dict."""
+    """Run the tap checks and, when they pass, claim and act. Returns the result dict."""
     now_dt = now_dt or store.utc_now()
     now = store.iso(now_dt)
     parsed = parse_callback(callback_data)
@@ -141,9 +141,9 @@ def _current(led, pid: int) -> dict:
 
 def _approve_trade(led, cfg: Config, prop: dict, from_id, now: str, *, now_dt=None, held=None) -> dict:
     """Claim the trade, approve its legs and queue the execute job in one transaction. A
-    sized owner trade's plan move is checked here (§10.6); the plan moves only for the
-    orders that fill (``proposals.close_from_legs``), so a card that sends nothing leaves the
-    plan as it was.
+    sized owner trade's plan move is checked here; the plan moves only for the orders that
+    fill (``proposals.close_from_legs``), so a card that sends nothing leaves the plan as it
+    was.
 
     ``held`` is ``(send_dt, close_dt)`` when the market cannot take the order now. The job
     then gets ``not_before = send_dt``, and ``expires_at`` moves to that session's close
@@ -232,8 +232,8 @@ class _NotHeld(Exception):
 
 def _cancel_held(led, prop: dict, from_id, now: str) -> Optional[dict]:
     """Reject on a held trade before its send time: the job, the proposal and the legs end
-    in one transaction. Returns None when no held job waits (an approval that goes at once
-    is never cancelled: §10.5 check 5 keeps an approved row as it is)."""
+    in one transaction. Returns None when no held job waits: an approval that goes at once
+    is never cancelled."""
     pid = prop["id"]
     try:
         with led.transaction() as conn:
@@ -310,7 +310,7 @@ def _confirm_change(led, cfg: Config, prop: dict, from_id, now_dt, yf_price_fn) 
         out["touch"] = list(applied["touch"])
         out["messages"] = [f"Cancelling the {ch.get('ticker', '')} order now. I'll tell you when Robinhood confirms."]
         return out
-    # The follow-up trade (§10.4): built pending with its own buttons. Never approved here.
+    # The follow-up trade: built pending with its own buttons. Never approved here.
     with led.connect() as conn:
         fresh = proposals.get_proposal(conn, pid)
     yf = proposals.prefetch_prices(led, proposals.change_tickers(store.loads(fresh.get("payload_json"), {})),
@@ -336,15 +336,15 @@ def _confirm_change(led, cfg: Config, prop: dict, from_id, now_dt, yf_price_fn) 
     return out
 
 
-# --- a decision in the owner's own words (owner, 2026-11-09) ---------------------------
+# --- a decision in the owner's own words ------------------------------------------------
 #
-# "If I say 'yes, approve', it's approved." A typed reply decides a card like a tap does.
-# Python reads the owner's stored message and decides the intent; a model never does. The
-# bridge runs ``handle_words`` on each owner message before the desk turn, and the desk's
-# ``approve_card`` tool reaches it only through ``Bridge.approve_by_words``, with the id of
-# an owner message of the current turn. Either way the owner's own text must say yes (or
-# no), with no "but", "wait" or question in it, and the card must be in the chat before
-# that message. The checks after that are the tap's checks 2 to 6.
+# A typed reply decides a card like a tap does. Python reads the owner's stored message and
+# decides the intent; a model never does. The bridge runs ``handle_words`` on each owner
+# message before the desk turn, and the desk's ``approve_card`` tool reaches it only through
+# ``Bridge.approve_by_words``, with the id of an owner message of the current turn. Either way
+# the owner's own text must say yes (or no), with no "but", "wait" or question in it, and the
+# card must be in the chat before that message. The checks after that are the tap's checks 2
+# to 6.
 
 _YES = {"yes", "yeah", "yea", "yep", "yup", "y", "ok", "okay", "k", "kk", "sure", "go", "do", "send", "place",
         "lgtm", "approve", "approved", "confirm", "confirmed", "execute", "👍", "✅", "👌"}

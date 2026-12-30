@@ -1,6 +1,6 @@
 """The leg-price rule for a Robinhood quote object, and the quote source for sizing.
 
-One rule prices a leg everywhere (plan §11.2 step 2): ``build_trade`` takes
+One rule prices a leg everywhere: ``build_trade`` takes
 ``quote_at_proposal`` by it, ``exec-check`` re-checks a leg by it, and the monitor's level
 step reads it. A quote object is the ``quote`` dict of one ``data.results[]`` entry of a real
 quote answer (fields ``last_trade_price``, ``venue_last_trade_time``, ``bid_price``,
@@ -123,8 +123,8 @@ def snapshot_price(conn, ticker: str, now: datetime) -> tuple:
 
 
 def price_for(conn, ticker: str, now: datetime, yf_price_fn) -> tuple:
-    """The sizing quote of §10.2 step 3 and the level quote of §9.1 step 6: a fresh
-    snapshot price, else the yfinance last price. ``(price, source)``."""
+    """The sizing quote and the level quote: a fresh snapshot price, else the yfinance last
+    price. ``(price, source)``."""
     price, source = snapshot_price(conn, ticker, now)
     if price is not None:
         return price, source

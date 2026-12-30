@@ -1,11 +1,9 @@
-"""The desk chat bridge on telegrammar: ``deploy/runner/chat_bridge.py`` (plan §4, test table
-``test_chat_bridge.py``, the port table of the telegrammar migration, patch P8).
+"""The desk chat bridge: ``deploy/runner/chat_bridge.py``.
 
 The chat is the real ``telegrammar.Chat`` that ``chat_bridge.build`` makes. Telegram is
-``telegrammar.testing.FakeTelegram`` (a Bot API on loopback); the outbox posts to the same fake,
-so the cards and the bubbles share one message id sequence, as on Telegram. The model is
-``telegrammar.testing.FAKE_CLAUDE``: a real MCP client that calls the real desk tools through
-the library's relay, as a plan (``FAKE_CHAT_PLAN``) says. One ``poll`` is one
+``telegrammar.testing.FakeTelegram``; the outbox posts to the same fake, so the cards and the
+bubbles share one message id sequence. The model is ``telegrammar.testing.FAKE_CLAUDE``: a real
+MCP client that calls the real desk tools as ``FAKE_CHAT_PLAN`` says. One ``poll`` is one
 ``Chat.poll_once``. No network, no broker, no real model.
 
 Run: .venv/bin/python tests/test_chat_bridge.py
@@ -45,7 +43,7 @@ SEED_AT = "2026-08-03T14:00:00Z"
 THINK = "\U0001f914"
 THUMBS = "\U0001f44d"
 
-# Plan §4.2 step 4, copied byte for byte from docs/DESK_PLAN.md line 272 (73 emoji).
+# The 73 reaction emoji of the Telegram Bot API, written out by hand.
 PLAN_EMOJI = (
     "❤ \U0001f44d \U0001f44e \U0001f525 \U0001f970 \U0001f44f \U0001f601 \U0001f914 \U0001f92f "
     "\U0001f631 \U0001f92c \U0001f622 \U0001f389 \U0001f929 \U0001f92e \U0001f4a9 \U0001f64f \U0001f44c "
@@ -58,7 +56,7 @@ PLAN_EMOJI = (
     "\U0001f937‍♂ \U0001f937 \U0001f937‍♀ \U0001f621"
 ).split(" ")
 
-# Real error texts the CLI produced on the box (2026-07).
+# Real error texts of the CLI.
 AUTH_TEXT = "Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue."
 LIMIT_TEXT = "You've hit your monthly spend limit · raise it at claude.ai/settings/usage"
 
@@ -340,7 +338,7 @@ def run_case(name, fn):
         r.ok(f"{name}: no exception", False, f"{type(e).__name__}: {e}\n{traceback.format_exc()[-1500:]}")
 
 
-# --- allowlist (§4.1 step 2) -------------------------------------------------------------
+# --- allowlist ------------------------------------------------------------------------
 
 def case_allowlist():
     with world() as w:
@@ -368,7 +366,7 @@ def case_allowlist():
         r.eq("allowlist: the offset moves past the batch", off, str(last + 1))
 
 
-# --- offset (§4.1 steps 3-4, G17) --------------------------------------------------------
+# --- offset ---------------------------------------------------------------------------
 
 def case_offset_crash():
     with world() as w:
@@ -399,8 +397,9 @@ def case_offset_crash():
 
 
 def case_offset_turn_crash():
-    """G17: a process crash during a turn leaves the owner row undelivered; the next start
-    takes it. A turn that raises (P5) also leaves its rows undelivered."""
+    """A turn that crashes or raises leaves its owner rows undelivered; after a crash the next
+    start takes them.
+    """
     with world() as w:
         real = w.chat.runtime.turn
 
@@ -483,7 +482,7 @@ def case_offset_join_next():
         r.eq("offset: each joined message runs once", p2.count(f"[message_id {m2}]"), 1)
 
 
-# --- offline taps (§4.6 steps 3-4, P3) ----------------------------------------------------
+# --- offline taps ---------------------------------------------------------------------
 
 def case_offline_tap():
     with world(seeded=True) as w:
@@ -518,7 +517,7 @@ def case_offline_tap_59s():
 
 
 def case_offline_tap_restart():
-    # P3: no saved poll time makes the first tap stale.
+    # No saved poll time makes the first tap stale.
     with world(seeded=True) as w:
         prop = make_card(w)
         tap(w, prop, "a", qid="q-first")
@@ -526,7 +525,7 @@ def case_offline_tap_restart():
         r.eq("offline_tap: an empty store makes the first tap stale", (answers(w, "q-first") or [{}])[0].get("text"),
              chat_bridge.OFFLINE)
         r.eq("offline_tap: ... and it changes nothing", prop_state(w, prop["id"]), "pending")
-    # P3: a restart with a saved poll time 20 min old: the first-batch tap is offline.
+    # A restart with a saved poll time 20 min old: the first-batch tap is offline.
     with world(seeded=True) as w:
         prop = make_card(w)
         with w.root.led().connect() as c:
@@ -574,7 +573,7 @@ def case_broker_watch():
         r.eq("watch: a running execute job -> no note", texts(w)[before:], [])
 
 
-# --- taps (§4.6 step 2) ------------------------------------------------------------------
+# --- taps -----------------------------------------------------------------------------
 
 def case_tap_order():
     with world(seeded=True) as w:
@@ -704,8 +703,8 @@ def case_tap_held():
 
 
 def case_held_release_in_turn():
-    # R3 QM1: a held order whose send time comes during a long turn goes at its time. The
-    # ticker thread wakes the broker while the turn still runs (the loop makes no poll then).
+    # A held order whose send time comes during a long turn goes at its time: the ticker thread
+    # wakes the broker while the turn still runs (the loop makes no poll then).
     with world(seeded=True) as w:
         prop = make_card(w)
         tools = w.chat.tools
@@ -760,7 +759,7 @@ def case_tap_in_turn():
         r.eq("tap_in_turn: the turn still answers", texts(w)[-1:] != [] and "Done." in texts(w), True)
 
 
-# --- reactions, bubbles (§4.2, §4.4) --------------------------------------------------------
+# --- reactions, bubbles -----------------------------------------------------------
 
 def case_emoji():
     r.eq("emoji: the plan lists 73", len(PLAN_EMOJI), 73)
@@ -791,7 +790,7 @@ def case_bubbles():
         r.eq("bubbles: --max-turns is DESK_MAX_TURNS", argv[argv.index("--max-turns") + 1], str(agent.DESK_MAX_TURNS))
 
 
-# --- updates (§4.3) -----------------------------------------------------------------------
+# --- updates ----------------------------------------------------------------------
 
 def case_updates():
     with world() as w:
@@ -846,7 +845,7 @@ def case_updates():
         r.ok("updates: the next turn does not repeat them", len(p) > 1 and "<desk_updates" not in p[1], p[1:])
 
 
-# --- commands (§4.3 step 3) ----------------------------------------------------------------
+# --- commands ---------------------------------------------------------------------
 
 def case_commands():
     with world(seeded=True) as w:
@@ -903,7 +902,7 @@ def case_commands():
         r.eq("commands: the command menu", names, ["clear", "help", "new", "reset", "start", "status", "stop"])
 
 
-# --- failures (§4.7) ---------------------------------------------------------------------
+# --- failures ---------------------------------------------------------------------
 
 def case_failures():
     r.eq("failures: the turn limit is 600 s", chat_bridge.TURN_TIMEOUT_S, 600)
@@ -938,7 +937,7 @@ def case_failures():
                 r.ok("failures: the full error is in bridge.log", "stack: the second line" in log, log[-400:])
 
 
-# --- the agenda (§4.8) -------------------------------------------------------------------
+# --- the agenda -------------------------------------------------------------------
 
 def case_agenda_one_at_a_time():
     with world(seeded=True) as w:
@@ -1089,7 +1088,7 @@ def case_agenda_fallback():
 
 
 def case_agenda_stop():
-    """P5: /stop in an agenda turn sends the stop line, defers the item and sends no plain item."""
+    """/stop in an agenda turn sends the stop line, defers the item and sends no plain item."""
     with world(seeded=True) as w:
         pa = thesis_card(w, "ANET")
         a = add_item(w, title="The ANET review.", body="Arista grew.", pids=[pa])
@@ -1209,8 +1208,9 @@ def case_agenda_review_fixes():
 
 
 def case_card_last():
-    """§10.6: a card the desk makes in a turn goes out after its last bubble; a plan change's
-    Python note goes just before its card."""
+    """A card the desk makes in a turn goes out after its last bubble; a plan change's Python note
+    goes just before its card.
+    """
     with world(seeded=True) as w:
         snapshot(w.root, at="2026-08-05T13:59:00Z")
         m1 = next_mid(w)
@@ -1240,7 +1240,7 @@ def case_card_last():
              second[1][1].startswith("I changed the plan"), second)
 
 
-# --- words: "yes, approve" in the chat (owner, 2026-11-09) -------------------------------
+# --- words: "yes, approve" in the chat --------------------------------------------------
 
 def case_words():
     with world(seeded=True) as w:
@@ -1308,7 +1308,7 @@ def case_words():
 
 
 def case_words_refused_reaction():
-    """P12: a refused typed decision during a turn ends with 🤔; the reactor does not replace it."""
+    """A refused typed decision during a turn ends with 🤔; the reactor does not replace it."""
     with world(seeded=True) as w:
         prop = make_card(w)
         w.root.kill.write_text("stop", encoding="utf-8")
@@ -1327,7 +1327,7 @@ def case_words_refused_reaction():
 
 
 def case_unconsumed_during_turn():
-    """P1: a text during a turn that on_message does not consume reaches the next turn once."""
+    """A text during a turn that on_message does not consume reaches the next turn once."""
     with world() as w:
         plan(w, {"match": "first", "calls": [{"tool": "get_book", "args": {}, "sleep_after": 1.5}], "say": "One."},
              {"match": "hold 12", "say": "Two."})
@@ -1346,7 +1346,7 @@ def case_unconsumed_during_turn():
 
 
 def case_trace_sink():
-    """F10: the library's chat.turn and chat.tap records go to bridge.log."""
+    """The library's chat.turn and chat.tap records go to bridge.log."""
     with world(seeded=True) as w:
         prop = make_card(w)
         plan(w, {"match": "hello", "say": "Hi."})
@@ -1362,7 +1362,7 @@ def case_trace_sink():
 
 
 def case_seed():
-    """F10: at first start chat.db is seeded once from the last day of ledger chat_messages."""
+    """At first start chat.db is seeded once from the last day of ledger chat_messages."""
     with world() as w:
         with w.root.led().connect() as c:
             store.insert_owner_message(c, chat_id=OWNER, tg_message_id=4001, text="old question",
@@ -1386,8 +1386,9 @@ def case_seed():
 
 
 def case_ask():
-    """P2: ``ask`` makes the same Config and tools as ``run``, sends nothing to Telegram, and
-    exits non-zero on an agent error."""
+    """``ask`` makes the same Config and tools as ``run``, sends nothing to Telegram, and exits
+    non-zero on an agent error.
+    """
     with world() as w:
         rt = agent.Runtime.from_env()
         sec = agent.Secrets(telegram_bot_token=TOKEN, telegram_allowed_chat_ids=str(OWNER))

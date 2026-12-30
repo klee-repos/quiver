@@ -1,4 +1,4 @@
-"""Earnings-call transcripts from Alpha Vantage (plan §7.6).
+"""Earnings-call transcripts from Alpha Vantage.
 
 One call asks for one ticker and one quarter. The ledger counts each call in
 ``api_budget`` (``provider='alphavantage'``) and stops at 25 calls a day (ET date).
@@ -33,9 +33,9 @@ DAILY_LIMIT = 25
 RETRY_DAYS = 7
 BASE_URL = "https://www.alphavantage.co/query"
 TIMEOUT = 30.0
-# The free key allows 1 request a second; a burst gets a refusal note in place of the
-# transcript and still uses one of the 25 daily calls. Space the calls (seen on the box at
-# the 2026-10-28 seed). Tests replace the two seams.
+# The free key allows 1 request a second. A burst gets a refusal note in place of the
+# transcript and still uses one of the 25 daily calls, so space the calls. Tests replace the
+# two seams.
 MIN_GAP_S = 1.5
 _sleep = time.sleep
 _mono = time.monotonic
@@ -70,8 +70,8 @@ def budget_day(now) -> str:
 
 
 def request_url(ticker: str, quarter: str, api_key: Optional[str]) -> str:
-    """The Alpha Vantage URL for one transcript (§7.6 step 1). With ``api_key=None`` the
-    URL has no ``apikey`` parameter: that is the form the document stores."""
+    """The Alpha Vantage URL for one transcript. With ``api_key=None`` the URL has no
+    ``apikey`` parameter: that is the form the document stores."""
     params = {"function": "EARNINGS_CALL_TRANSCRIPT", "symbol": ticker.upper(), "quarter": quarter}
     if api_key is not None:
         params["apikey"] = api_key

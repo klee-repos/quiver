@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
-"""Cases that kill the surviving mutants of the adversarial test round 1 (findings T2, T4-T7,
-T10-T12; plan §10-§11, §18.4). Each case names the mutant (file:line rule) it kills.
+"""Mutation-killing cases for the trade path: each pins one rule, so dropping it turns a case red.
 
-The harness is the one of ``tests/test_desk_execution.py`` (``case``, ``Ctx``, the scripted
-broker model) and of ``tests/test_desk_proposals.py`` (the seeded and swept ledger). Ledger
-state comes from the producers: ``desk-seed``, ``snapshot-commit``, ``build_trade``,
-``build_change``, ``approvals.handle_tap``, ``exec-prepare``/``exec-check``, the guard hooks
-and ``proposals.requote_move``. One case changes one VALUE of a produced row (the kind of
-a running execute job), as §18.1 rule 4 allows. Two review cases add a size field to the
-model's review INPUT (not to a captured answer), as ``test_broker_guard`` place_body does for
-the place input. No network, no LLM, no broker.
+The harness is that of ``tests/test_desk_execution.py`` (``case``, ``Ctx``, the scripted broker
+model) and of ``tests/test_desk_proposals.py`` (the seeded and swept ledger). Ledger state comes
+from the producers. One case changes one VALUE of a produced row (the kind of a running execute
+job). Two review cases add a size field to the model's review INPUT (not to a captured answer).
+No network, no LLM, no broker.
 """
 
 from __future__ import annotations
@@ -50,12 +46,12 @@ def _ok_reason(res, want_ok, want_reason):
 
 
 # =============================================================================================
-# T2: Robinhood's order carries its own ref_id (rh_place), never the leg's
+# Robinhood's order carries its own ref_id (rh_place), never the leg's
 # =============================================================================================
 
 def t_foreign_ref():
     rh_place = json.loads(gzip.decompress((FIX / "rh_place.json.gz").read_bytes()))["result"]
-    # exec-commit on the production place result: kills a commit rule that needs an equal ref_id.
+    # exec-commit on the production place result must not need an equal ref_id.
     with X.case("mut rh_place commit") as c:
         pid, env, fields = X.placing_leg(c)
         o = copy.deepcopy(rh_place)
@@ -71,7 +67,7 @@ def t_foreign_ref():
         r.eq("T2 commit: the leg keeps its own ref_id", [l["ref_id"] for l in c.legs(pid)], [fields["ref_id"]])
 
     # A lost placing leg and its live order with Robinhood's ref_id: recorded, never re-sent.
-    # Kills x_match_foreign_ref (execution.py match_order: skip an order whose ref_id differs).
+    # match_order must not skip an order whose ref_id differs.
     with X.case("mut recovery foreign ref") as c:
         pid, fields, _b = X._lost(c)
         sub = c.leg(fields["ref_id"])["submitted_at"]
@@ -104,7 +100,7 @@ def t_foreign_ref():
 
 
 # =============================================================================================
-# T4: two buys share one budget (execution.py _check_buys: money -= dollars)
+# two buys share one budget (execution.py _check_buys: money -= dollars)
 # =============================================================================================
 
 def t_two_buys_one_budget():
@@ -118,7 +114,7 @@ def t_two_buys_one_budget():
         c.check(pid, "sells", c.write("s.json", c.snapfile(**std(positions=pos, bp=1000.0, equity=2400.0))), env)
         bp = 400.0
         out = c.check(pid, "buys", c.write("b.json", c.snapfile(**std(positions=pos, bp=bp, equity=2400.0))), env)
-        # The plan rule (§11.2 step 5), computed from the producers' rows in leg order.
+        # The expected buy sizes, computed from the producers' rows in leg order.
         d = 2 * 150.0 + 11 * 100.0 + bp
         values = {"ANET": 2 * 150.0, "CEG": 0.0}
         targets = {"ANET": 0.25 * d, "CEG": 0.15 * d}
@@ -142,7 +138,7 @@ def t_two_buys_one_budget():
 
 
 # =============================================================================================
-# T5: a drop_company exit sells the whole live position (execution.py _check_sells exit_leg)
+# a drop_company exit sells the whole live position (execution.py _check_sells exit_leg)
 # =============================================================================================
 
 def _drop_ceg_exit(c):
@@ -203,7 +199,7 @@ def t_exit_full():
 
 
 # =============================================================================================
-# T6: a buy-only event on a name at or above its target is refused (proposals.py side rule)
+# a buy-only event on a name at or above its target is refused (proposals.py side rule)
 # =============================================================================================
 
 def t_side_rule():
@@ -235,7 +231,7 @@ def t_side_rule():
 
 
 # =============================================================================================
-# T7: the guard binds a leg to its proposal and to its running execute job
+# the guard binds a leg to its proposal and to its running execute job
 # =============================================================================================
 
 def _checked_buy(c, pid, env, pos=None, bp=None):
@@ -261,14 +257,14 @@ def t_guard_binding():
              [("executing", "running", "execute")] * 2)
         fa = _checked_buy(c, pa, env_a, pos=pos, bp=1000.0)
         ev = lambda env: broker_guard.evaluate(PLACE, fa, env=env, now=c.clk.now)  # noqa: E731
-        # Kills bg_leg_prop_match (broker_guard.py:148).
+        # The leg must belong to the job's proposal.
         r.ok("T7: A's leg under PROPOSAL=B / JOB=B -> 'the leg is not part of this job's proposal'",
              _ok_reason(ev(env_b), False, "the leg is not part of this job's proposal"), ev(env_b))
-        # Kills bg_job_prop_match (broker_guard.py:151): the job runs, is an execute job, but for B.
+        # A running execute job for proposal B does not cover A's leg.
         mixed = {**env_a, "QUIVER_BROKER_JOB": env_b["QUIVER_BROKER_JOB"]}
         r.ok("T7: PROPOSAL=A with JOB=B (running, execute) -> 'the execute job is not running for this proposal'",
              _ok_reason(ev(mixed), False, "the execute job is not running for this proposal"), ev(mixed))
-        # Kills bg_job_kind (broker_guard.py:151): A's own running job with its kind VALUE changed.
+        # A's own running job with its kind VALUE changed is not an execute job.
         ja = env_a["QUIVER_BROKER_JOB"]
         with c.led.connect() as conn:
             conn.execute("UPDATE broker_jobs SET kind='snapshot' WHERE id=?", (int(ja),))
@@ -282,7 +278,7 @@ def t_guard_binding():
         r.eq("T7 control: the allow moves A's leg to placing", c.leg(fa["ref_id"])["state"], "placing")
         r.eq("T7: B's leg is untouched", [l["state"] for l in c.legs(pb)], ["approved"])
 
-    # Kills bg_prop_requoted (broker_guard.py:154): the proposal is requoted by the producer.
+    # A requoted proposal takes no place.
     with X.case("mut guard requoted") as c:
         pid, env = c.ready(["ANET"])
         f = _checked_buy(c, pid, env)
@@ -295,15 +291,14 @@ def t_guard_binding():
 
 
 # =============================================================================================
-# T10: exec-check stops on an existing halt or KILL in each phase
+# exec-check stops on an existing halt or KILL in each phase
 # =============================================================================================
 
 def t_halt_kill_phases():
-    # The halt comes from the exec-check of another executing proposal (B): its own
-    # daily-loss check halts the day and fails only B. (A snapshot-commit halt also fails
-    # every executing proposal, so it never reaches A's exec-check.)
+    # The halt comes from proposal B's exec-check, which fails only B. A snapshot-commit halt fails
+    # every executing proposal, so it never reaches A's exec-check.
     sell_pos = {"ANET": 5, "CEG": 1, "SGOV": 11}
-    # Kills ex_sells_halted_existing (execution.py _check_sells: led.is_halted).
+    # _check_sells must stop on an existing halt.
     with X.case("mut sells halted", positions=sell_pos) as c:
         c.setting("cash_floor_pct", 0.0)
         pa, env_a = c.ready(["ANET"])
@@ -319,7 +314,7 @@ def t_halt_kill_phases():
              (out.get("action"), out.get("reason"), out.get("halted_now"), out.get("legs")), ("none", "halted", False, None))
         r.eq("T10 sells: A failed, its sell never checked",
              (c.prop(pa)["state"], [l["state"] for l in c.legs(pa)]), ("failed", ["skipped"]))
-    # Kills ex_buys_halted_existing (execution.py _check_buys: led.is_halted).
+    # _check_buys must stop on an existing halt.
     pos = {"ANET": 2, "SGOV": 11}
     with X.case("mut buys halted", positions=pos, buying_power=1000.0, equity=2400.0) as c:
         c.setting("cash_floor_pct", 0.0)
@@ -335,7 +330,7 @@ def t_halt_kill_phases():
         r.eq("T10 buys: an existing halt -> the buy skipped 'halted'", (out.get("action"), out.get("reason"),
                                                                         leg["state"], leg["skip_reason"]),
              ("none", "halted", "skipped", "halted"))
-    # Kills ex_buys_kill (execution.py _check_buys: kill_active).
+    # _check_buys must stop on KILL.
     with X.case("mut buys kill") as c:
         pid, env = c.ready(["ANET"])
         c.check(pid, "sells", c.write("s.json", c.snapfile(**std())), env)
@@ -367,7 +362,7 @@ def t_halt_kill_phases():
 
 
 # =============================================================================================
-# T11: the review answer must be for the leg, and a review names one size field
+# the review answer must be for the leg, and a review names one size field
 # =============================================================================================
 
 def t_review_rules():
@@ -413,11 +408,11 @@ def t_review_rules():
 
 
 # =============================================================================================
-# T12: the snapshot job audit, and the recovery re-send close margin
+# the snapshot job audit, and the recovery re-send close margin
 # =============================================================================================
 
 def t_snapshot_audit():
-    # Kills rb_audit_snapshot (run_broker.py run_snapshot: self.audit(out)).
+    # run_snapshot must audit its output.
     with X.case("mut snapshot audit") as c:
         built = c.build(["ANET"])
         leg = c.legs(built["proposal_id"])[0]
@@ -435,7 +430,7 @@ def t_snapshot_audit():
 
 
 def t_resend_close_margin():
-    # Kills x_resend_session (execution.py _resend_allowed: RESEND_CLOSE_MARGIN).
+    # No re-send inside RESEND_CLOSE_MARGIN of the close (execution.py _resend_allowed).
     with X.case("mut resend close margin") as c:
         pid, fields, b = X._lost(c)
         before = c.leg(fields["ref_id"])
@@ -454,13 +449,12 @@ def t_resend_close_margin():
 
 
 # =============================================================================================
-# T1: the chat takes an owner message only from a PRIVATE chat (telegrammar.chat.authorised)
+# the chat takes an owner message only from a PRIVATE chat (telegrammar.chat.authorised)
 # =============================================================================================
 
 def t_chat_private_only():
-    # Kills cb_private (telegrammar.chat.authorised(): chat.type == "private"; the bridge reads
-    # the library's check since the telegrammar migration). The other rules of T1 (owner id,
-    # the owner's tap, the offline tap) die in test_chat_bridge.py.
+    # telegrammar.chat.authorised() must require chat.type == "private". The owner id and tap rules
+    # are pinned in test_chat_bridge.py.
     import test_chat_bridge as CB
     try:
         with CB.world() as w:

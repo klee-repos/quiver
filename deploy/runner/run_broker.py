@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The broker runner: the only process with Robinhood access (plan §11.1).
+"""The broker runner: the only process with Robinhood access.
 
 ``quiver-broker.path`` starts this unit while ``state/triggers/broker`` exists. The runner
 deletes the trigger, takes the ``broker`` run lock, and drains ``broker_jobs``: ``execute``
@@ -67,9 +67,9 @@ def default_runner(argv, env, timeout, cwd):
 
 
 def child_env(*, job_id=None, proposal_id=None, query=False) -> dict:
-    """The explicit environment of ``claude -p``: the 7 keys of §11.1 step 7, plus the job
-    and proposal ids for an execute job only (a snapshot or query job can place nothing). A
-    query job gets ``QUIVER_BROKER_QUERY``: the guard allows its one no-money action by it."""
+    """The explicit environment of ``claude -p``, plus the job and proposal ids for an execute
+    job only (a snapshot or query job can place nothing). A query job gets
+    ``QUIVER_BROKER_QUERY``: the guard allows its one no-money action by it."""
     env = {k: os.environ[k] for k in _CHILD_KEYS if os.environ.get(k)}
     env["DISABLE_AUTOUPDATER"] = "1"
     if proposal_id is not None:
@@ -226,7 +226,6 @@ class Broker:
         if text:
             self.box.send(text, source="execution")
 
-    # §11.1 step 3
     def close_stopped(self):
         with self.led.transaction() as conn:
             rows = conn.execute("SELECT id, proposal_id FROM broker_jobs WHERE status='running'").fetchall()
@@ -237,7 +236,6 @@ class Broker:
             if r[1]:
                 self.finish_proposal(r[1], reason="the broker run stopped before it finished")
 
-    # §11.1 step 4
     def recover_lost(self):
         now = self.now_fn()
         with self.led.transaction() as conn:
@@ -359,7 +357,7 @@ class Broker:
             self.say(text)
 
     def follow_ups(self):
-        """After a snapshot, build each waiting follow-up trade (§10.4)."""
+        """After a snapshot, build each waiting follow-up trade."""
         with self.led.connect() as conn:
             rows = [dict(r) for r in conn.execute(
                 "SELECT * FROM proposals WHERE kind='change' AND state='applied' AND result_json LIKE '%waiting%'")]

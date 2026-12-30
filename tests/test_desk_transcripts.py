@@ -1,4 +1,4 @@
-"""Transcripts (plan §7.6): the Alpha Vantage request, storage, budget, and quarter choice.
+"""Transcripts: the Alpha Vantage request, storage, budget, and quarter choice.
 
 Fixtures: ``av_anet`` (ANET 2026Q2), ``av_empty`` (2026Q4, an empty ``transcript``),
 ``av_err`` (``apikey=invalid``: Alpha Vantage still sends the full transcript), ``sub_anet``
@@ -120,7 +120,7 @@ with temp_root() as root, root.led().connect() as conn:
     r.eq("empty_error: HTTP 500 counts one budget unit", store.budget_used(conn, "alphavantage", "2026-08-05"), 2)
     _no_key("empty_error: the error result holds no key", res)
 
-    # Ground truth: av_err (apikey=invalid) is a full transcript, so it is stored.
+    # av_err (apikey=invalid) is a full transcript, so it is stored.
     oper = _opener("av_err")
     res = transcripts.fetch_transcript(conn, "ANET", "2026Q2", api_key="invalid", now=NOW, opener=oper)
     r.eq("empty_error: av_err (key not checked) is stored", res["state"], "stored")
@@ -243,7 +243,7 @@ r.ok("request: the key is in no log line", not [ln for ln in CAP.lines if KEY in
      [ln for ln in CAP.lines if KEY in ln][:2])
 
 def _lock_free(db) -> bool:
-    """Gate B D2: True when another process could take the write lock now."""
+    """True when another process could take the write lock now."""
     import sqlite3 as _sq
     c = _sq.connect(str(db), timeout=0.05, isolation_level=None)
     try:
@@ -256,7 +256,7 @@ def _lock_free(db) -> bool:
         c.close()
 
 
-# --- gate B D2: the Alpha Vantage call runs with the write lock free ----------------
+# --- the Alpha Vantage call runs with the write lock free ----------------------------
 with temp_root() as root, root.led().connect() as conn:
     base_op = _opener("av_anet")
     free = []

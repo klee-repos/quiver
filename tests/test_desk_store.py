@@ -1,8 +1,7 @@
-"""The desk schema, the FTS indexes, the migrations, the named locks and retrieval (plan §6.1, §6.2, §18.9 G1).
+"""The desk schema, the FTS indexes, the migrations, the named locks and retrieval.
 
-Each case is a ``case_*`` function in ``CASES``. The table list, the column lists and the
-CHECK values below are copied from the §6.1 SQL of the plan, not from ``lib/desk/store.py``,
-so a drift between the code and the plan fails a case.
+Each case is a ``case_*`` function in ``CASES``. The table, column and CHECK lists below are
+written by hand, not read from ``lib/desk/store.py``, so a schema drift fails a case.
 Run: .venv/bin/python tests/test_desk_store.py
 """
 
@@ -25,7 +24,7 @@ from lib.ledger import Ledger  # noqa: E402
 r = Results("desk-store")
 T0 = "2026-08-05T14:00:00Z"
 
-# §6.1: every table and its columns, in order (the 4 FTS tables list their indexed columns).
+# Every table and its columns, in order (the 4 FTS tables list their indexed columns).
 PLAN_TABLES = {
     "companies": ('ticker', 'name', 'kind', 'cik', 'series_id', 'sleeve', 'status', 'status_reason',
                   'added_at', 'updated_at'),
@@ -75,7 +74,7 @@ PLAN_TABLES = {
     "run_locks": ('name', 'holder', 'acquired_at'),
     "agenda": ('id', 'kind', 'priority', 'status', 'ticker', 'title', 'body', 'job_id', 'event_id', 'proposal_ids',
                'cards_json', 'not_before', 'created_at', 'opened_at', 'closed_at', 'close_reason'),
-    # §6.5: the learning loop.
+    # The learning loop.
     "forecasts": ('id', 'source', 'ticker', 'benchmark', 'p_beat', 'stance', 'horizon_days', 'made_at',
                   'start_session', 'due_date', 'verdict', 'event_id', 'job_id', 'proposal_id', 'created_by',
                   'reason', 'lesson_ids', 'marks_json', 'resolved_at', 'outcome', 'excess', 'brier'),
@@ -90,7 +89,7 @@ PLAN_INDEXES = {"idx_filings_ticker": "filings", "idx_documents_ticker": "docume
                 "idx_proposals_state": "proposals", "idx_chat_tg": "chat_messages", "idx_agenda_job": "agenda",
                 "idx_agenda_open": "agenda", "idx_agenda_status": "agenda"}
 
-# §6.1: every CHECK enum and its allowed values.
+# Every CHECK enum and its allowed values.
 PLAN_ENUMS = {
     ("companies", "kind"): ('company', 'etf', 'cef', 'crypto_etf', 'cash'),
     ("companies", "status"): ('candidate', 'watch', 'holding', 'rejected', 'dropped'),
@@ -143,7 +142,7 @@ BASE_ROWS = {
     "chat_messages": {"chat_id": "1", "role": "owner", "source": "chat", "text": "t", "created_at": T0},
 }
 
-# §6.1 migrations: the 11 new orders columns with their declared types and defaults.
+# Migrations: the 11 added orders columns with their declared types and defaults.
 ORDERS_NEW = {"proposal_id": ("INTEGER", 0, None), "leg_seq": ("INTEGER", 0, None),
               "quote_at_proposal": ("REAL", 0, None), "clamped_from": ("REAL", 0, None),
               "check_quote": ("REAL", 0, None), "checked_at": ("TEXT", 0, None),
@@ -454,7 +453,7 @@ def case_migrate():
             stored.append(led.get_order(ref)["state"])
         r.eq("migrate each of the 13 orders.state values stores", stored, list(ORDER_STATES))
         r.eq("migrate the plan lists 13 states", len(ORDER_STATES), 13)
-        # reserve_order (§6.1): a proposed leg leaves submitted_at NULL; another state stores the time.
+        # reserve_order: a proposed leg leaves submitted_at NULL; another state stores the time.
         led.reserve_order("leg-1", "2026-08-05", "ANET", side="buy", type="market", dollar_amount=10.0,
                           quantity=None, now_iso=T0, state="proposed", proposal_id=1, leg_seq=1,
                           quote_at_proposal=150.0)
@@ -472,7 +471,7 @@ def case_migrate():
         r.eq("migrate a fresh ledger has the same desk columns", {k: fresh.get(k) for k in ORDERS_NEW}, ORDERS_NEW)
         r.ok("migrate a fresh target_portfolio has entry_price_max", "entry_price_max" in cols(c, "target_portfolio"))
         c.close()
-    # A ledger from before the held tap (§10.5 check 4): broker_jobs gains not_before, rows kept.
+    # An old ledger: broker_jobs gains not_before and keeps its rows.
     with temp_root() as root:
         root.led()
         c = raw(root.db)
@@ -490,8 +489,8 @@ def case_migrate():
         r.eq("migrate broker_jobs keeps its rows",
              [tuple(x) for x in c.execute("SELECT kind, status, not_before FROM broker_jobs")], [("snapshot", "done", None)])
         c.close()
-    # The box's broker_jobs (2026-11-09): the old kind CHECK, not_before, no payload. The rebuild
-    # widens kind to 'query', adds payload_json and result_json, and keeps every row and id.
+    # Old broker_jobs (narrow kind CHECK, no payload): the rebuild widens kind to 'query', adds
+    # payload_json and result_json, and keeps every row and id.
     with temp_root() as root:
         root.led()
         c = raw(root.db)
@@ -566,7 +565,7 @@ def case_named_locks():
              led.try_acquire_named_lock("worker", f"{boot}:222", later, ttl_seconds=ttl,
                                         holder_dead=dead_fn({111, 222})), False)
         r.eq("named_locks holder unchanged", led.named_lock("worker")["holder"], f"{boot}:111")
-        # A stale lock (live holder, past the TTL) is stolen (G1).
+        # A stale lock (live holder, past the TTL) is stolen.
         stale = _iso(t0 + timedelta(seconds=ttl + 1))
         r.eq("named_locks a stale lock is stolen",
              led.try_acquire_named_lock("worker", f"{boot}:222", stale, ttl_seconds=ttl,

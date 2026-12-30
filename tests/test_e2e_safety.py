@@ -1,16 +1,10 @@
 #!/usr/bin/env python3
 """Deterministic e2e for the named run locks and the reflect scoring (no network, no broker, no LLM).
 
-  * LOCK  ``lib/runlock.run_lock(led, name, holder, now_iso, ttl_seconds)`` keeps one row per
-          runner name in ``run_locks`` (plan §14.3 ``runlock.py`` row, §3.5). The monitor, the
-          worker and the broker never block each other. Two runs of the same name never
-          overlap. A holder from another boot or with no live process loses the lock at once.
-          The TTL is a second limit, for a live holder that is stuck.
-  * T6    ``tick.py reflect`` writes ALPHA (the excess over the benchmark) and the realized P&L,
-          and the scorecard then grades on skill. The untrusted CLI path ignores a supplied
-          benchmark.
-
-The daily-loss case (T7) moved to the ``exec-check`` halt tests of plan §18.
+``lib/runlock.run_lock`` keeps one ``run_locks`` row per runner name: different runners never
+block each other, two runs of one name never overlap, a holder from another boot or with no live
+process loses the lock at once, and the TTL frees a live but stuck holder. ``tick.py reflect``
+stores alpha and the realized P&L; the untrusted CLI path ignores a supplied benchmark.
 Plain asserts through ``Results``; exits non-zero on any failure.
 """
 
@@ -71,8 +65,7 @@ def _drop():
 
 
 def _ttl_constant(runner: str):
-    """``LOCK_TTL_S`` of a runner, read from its source with ``ast`` (the runners import
-    the SDK, which a laptop venv does not need to hold for this check)."""
+    """``LOCK_TTL_S`` of a runner, read with ``ast`` so the check needs no SDK (the runners import it)."""
     tree = ast.parse((REPO / "deploy" / "runner" / runner).read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "LOCK_TTL_S" for t in node.targets):
@@ -93,7 +86,7 @@ def _lock_name(runner: str):
 ME = runlock.holder_id()                 # this process: same boot, alive
 PARENT = runlock.holder_id(os.getppid())  # the parent shell: same boot, alive
 
-# --- LOCK 1: acquire, refuse a second live holder, release on exit ---------------------
+# --- acquire, refuse a second live holder, release on exit -----------------------------
 with tempfile.TemporaryDirectory() as d:
     led = _led(d)
     with runlock.run_lock(led, "monitor", ME, T0, 2400):
@@ -109,7 +102,7 @@ with tempfile.TemporaryDirectory() as d:
          _acquire(led, "monitor", PARENT, "2026-08-05T14:06:00Z", 2400) is True)
     _drop()
 
-# --- LOCK 2: one lock per name: monitor, worker and broker never block each other ------
+# --- one lock per name: monitor, worker and broker never block each other ---------------
 with tempfile.TemporaryDirectory() as d:
     led = _led(d)
     r.ok("LOCK monitor taken", _acquire(led, "monitor", ME, T0, 2400) is True)
@@ -122,7 +115,7 @@ with tempfile.TemporaryDirectory() as d:
     r.ok("LOCK a second broker run is still refused", _acquire(led, "broker", ME, T0, 3600) is False)
     _drop()
 
-# --- LOCK 3: the TTL steals a lock from a live but stuck holder ------------------------
+# --- the TTL steals a lock from a live but stuck holder ---------------------------------
 with tempfile.TemporaryDirectory() as d:
     led = _led(d)
     _acquire(led, "monitor", PARENT, "2026-08-05T10:00:00-04:00", 2400)
@@ -139,7 +132,7 @@ with tempfile.TemporaryDirectory() as d:
          (led.named_lock("monitor") or {}).get("holder") == ME, led.named_lock("monitor"))
     _drop()
 
-# --- LOCK 4: a dead holder loses the lock at once (a SIGKILL skips `finally`) ----------
+# --- a dead holder loses the lock at once (a SIGKILL skips `finally`) -------------------
 with tempfile.TemporaryDirectory() as d:
     led = _led(d)
     dead = runlock.holder_id(_dead_pid())
@@ -160,7 +153,7 @@ with tempfile.TemporaryDirectory() as d:
          _acquire(led, "monitor", ME, "2026-08-05T14:10:00Z", 2400) is False)
     _drop()
 
-# --- LOCK 5: the lock is released when the run raises ----------------------------------
+# --- the lock is released when the run raises -------------------------------------------
 with tempfile.TemporaryDirectory() as d:
     led = _led(d)
     try:
@@ -174,7 +167,7 @@ with tempfile.TemporaryDirectory() as d:
         runlock.run_lock(led, "broker", PARENT, T0, 3600).__enter__()), runlock.RunLockError, "broker")
     _drop()
 
-# --- LOCK 6: the acquire is atomic (two runners never both see a free lock) ------------
+# --- the acquire is atomic (two runners never both see a free lock) ---------------------
 with tempfile.TemporaryDirectory() as d:
     led = _led(d)
     races = []
@@ -197,14 +190,14 @@ with tempfile.TemporaryDirectory() as d:
          all(w == [False, True] for w in races), races)
     _drop()
 
-# --- LOCK 7: each runner takes its own name with its unit's time limit (§14.3) ---------
+# --- each runner takes its own name with its unit's time limit --------------------------
 for runner, name, ttl in (("run_monitor.py", "monitor", 2400), ("run_worker.py", "worker", 28800),
                           ("run_broker.py", "broker", 3600)):
     r.eq(f"LOCK {runner} locks the name {name!r}", _lock_name(runner), name)
     r.eq(f"LOCK {runner} LOCK_TTL_S is {ttl}", _ttl_constant(runner), ttl)
 r.ok("LOCK the holder id is <boot_id>:<pid>", ME == f"{runlock.boot_id()}:{os.getpid()}", ME)
 
-# --- T6: reflect writes ALPHA (skill) + realized P&L; the scorecard uses them -----------
+# --- reflect writes ALPHA (skill) + realized P&L; the scorecard uses them ---------------
 import tick  # noqa: E402
 from lib import memory  # noqa: E402
 
@@ -235,7 +228,7 @@ with tempfile.TemporaryDirectory() as d:
         r.ok("T6 scorecard grades on skill (excess-vs-benchmark)", "excess-vs-benchmark" in sc, sc)
         r.ok("T6 scorecard shows realized P&L", "Realized P&L" in sc and "$+12.50" in sc, sc)
 
-        # T6b: the UNTRUSTED path ignores a supplied benchmark_return and says so.
+        # The UNTRUSTED path ignores a supplied benchmark_return and says so.
         res2 = tick.cmd_reflect(types.SimpleNamespace(input=str(rin)))
         r.ok("T6b untrusted reflect still resolves", res2.get("resolved") == 1, res2)
         r.ok("T6b a supplied benchmark_return is IGNORED (alpha NULL)",

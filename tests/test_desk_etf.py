@@ -1,9 +1,8 @@
-"""ETF holdings and look-through (plan §7.7 step 4, §8.4, §18.9 G23).
+"""ETF holdings and look-through.
 
 Fixtures: ``nport_soxx``, ``feed_soxx``, ``nport_bot``, ``tick_co``, ``yf_top``. No network.
-The EDGAR client is a duck-typed fake with ``get_text``. ``sec_ticker_map`` is a copy of SEC
-data, so ``etf.load_ticker_map_rows`` fills it from ``tick_co``. Every desk row comes from a
-module function.
+The EDGAR client is a duck-typed fake with ``get_text``. ``etf.load_ticker_map_rows`` fills
+``sec_ticker_map`` from ``tick_co``. Every desk row comes from a module function.
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ SOXX_ACC = "0002071691-26-019781"
 FIVE_PCT = [("MU", 8.54), ("AMD", 8.09), ("NVDA", 6.81), ("INTC", 6.33), ("AVGO", 6.08),
             ("AMAT", 5.77), ("KLAC", 5.64), ("MRVL", 5.22)]
 
-# The §8.1 metrics row keys (compute_metrics). Each test row fills every key.
+# The compute_metrics row keys. Each test row fills every key.
 METRIC_KEYS = (
     "revenue_ttm", "revenue_growth_yoy", "revenue_growth_q_yoy", "gross_margin_ttm",
     "operating_margin_ttm", "net_margin_ttm", "ocf_ttm", "capex_ttm", "fcf_ttm",
@@ -410,7 +409,7 @@ def case_top10():
     r.eq("top10: as_of is the ET date (22:00 ET on 10-28)", late["as_of"], "2026-10-28")
 
 
-# --- decision wall (§14.10 W2) -----------------------------------------------------
+# --- decision wall ----------------------------------------------------------------
 
 def case_wall():
     text = (REPO / "lib" / "desk" / "etf.py").read_text(encoding="utf-8")

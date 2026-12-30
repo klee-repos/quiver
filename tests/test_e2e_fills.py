@@ -1,20 +1,11 @@
-"""E2E: capture the REAL fill from the broker (``tick.py fills``, plan §11.2 and §14.5 ``fills`` row).
+"""E2E: ``tick.py fills`` stores the real fill from the broker answer, keyed on ``broker_order_id``.
 
-The ledger once never recorded what the bot paid: the orchestrator assembled
-``orders.result_json`` at place time, and it was wrong as a price (BOT order 6a79ec24 stored
-27.59 against an actual ``average_price`` of 27.949900). Python now parses the broker answer,
-keyed on ``broker_order_id``.
-
-The input is the §11.2 file shape ``{"get_equity_orders": <raw result>}`` (``data.orders[]``).
-Python takes the window (``created_at_gte``) from the order rows, never from the model's file.
-``snapshot-prepare`` gives the broker model the same window as ``fills_created_at_gte``.
-
-The load-bearing case is the PARTIAL fill. A ``partially_filled`` order carries a REAL partial
-``average_price``, so a retire on price would freeze the share count. Live proof on this account:
-BSOL 6a75fa00 has two executions summing 1.697570; a capture after the first stores 1.000000.
+The input is ``{"get_equity_orders": <raw result>}``. Python takes the window (``created_at_gte``)
+from the order rows, never from the model's file. A ``partially_filled`` order carries a partial
+``average_price``, so retiring on price would freeze the share count: retire on state.
 
 No network, no broker, no LLM. Every broker order comes from the ``rh_orders_live`` capture with
-values changed (plan §18.1 rule 4).
+values changed.
 """
 import copy
 import json
@@ -139,7 +130,7 @@ with temp_root() as root:
     led.record_fill("r_aud", avg_price=1.0, quantity=2.0, fees=0.0, fill_state="filled", now_iso="t")
     r.ok("result_json survives the capture", led.get_order("r_aud")["result_json"] == "{}")
 
-# --- the real CLI on the §11.2 file shape ------------------------------------------------
+# --- the real CLI on the get_equity_orders file shape -----------------------------------
 with temp_root() as root:
     led = root.led()
     _order(led, "r_fill", "VRT", "6ada272c-2bd5-4f01-9769-513b80d2445a",
@@ -178,10 +169,8 @@ with temp_root() as root:
     r.ok("the refusal names the §11.2 shape", "get_equity_orders" in str((out or {}).get("error")), out)
     r.ok("a refused file retires nothing", led.get_order("r_x")["fill_state"] is None)
 
-# --- REGRESSION (live run, 2026-08-13): a narrow window must not retire old orders -------
-# The first live run passed a window starting 2026-08-05 against a pending set reaching
-# back to 2026-06-16. Every older order was absent from the answer and was marked
-# `not_found`, which is TERMINAL: 139 real orders were retired for good.
+# --- a narrow window must not retire old orders ------------------------------------------
+# `not_found` is terminal, so an order outside the window must never get it.
 with temp_root() as root:
     led = root.led()
     _order(led, "r_old", "PLTR", "OLD1", submitted_at="2026-06-16T10:00:00-04:00")
@@ -230,8 +219,7 @@ with temp_root() as root:
     r.ok("no pending orders -> today, not a crash", execution.fills_window(root.led()) == today)
 
 # --- snapshot-prepare EMITS the window the broker model passes to get_equity_orders ------
-# The broker runbooks pass `fills_created_at_gte` from the prompt. If snapshot-prepare does
-# not emit it, the model invents one: the exact mistake that retired 139 real orders.
+# The runbooks pass `fills_created_at_gte` from the prompt; without it the model invents one.
 with temp_root() as root:
     led = root.led()
     _order(led, "r_a", "PLTR", "A", submitted_at="2026-06-16T10:04:00-04:00")
