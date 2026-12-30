@@ -1048,7 +1048,30 @@ def case_words():
                                # "or" after another request joins nothing to the negation.
                                ("it didnt cancel so fix it or kill it", "reject", False),
                                ("you didnt cancel it try again or kill it", "reject", False),
-                               ("it wasnt cancelled, cancel it or else", "reject", False)):
+                               ("it wasnt cancelled, cancel it or else", "reject", False),
+                               # Other words of force, a repeat after a comma, and other ways to forbid.
+                               ("don\u2019t freaking cancel it", None, False),
+                               ("don\u2019t you frickin dare cancel it", None, False),
+                               ("don\u2019t goddamn cancel it", None, False),
+                               ("don\u2019t you bloody cancel it", None, False),
+                               ("don\u2019t f*ing cancel it", None, False),
+                               ("don\u2019t literally cancel it", None, False),
+                               ("don\u2019t accidentally cancel it", None, False),
+                               ("don\u2019t under any circumstances cancel it", None, False),
+                               ("don\u2019t you ever, ever cancel it", None, False),
+                               ("don\u2019t dare to cancel it", None, False),
+                               ("don\u2019t ya dare cancel it", None, False),
+                               ("don\u2019t go cancel it", None, False),
+                               ("don\u2019t let the order cancel", None, False),
+                               ("don\u2019t let this one get cancelled", None, False),
+                               ("don\u2019t have it cancelled", None, False),
+                               ("I didn\u2019t want it cancelled", None, False),
+                               ("you didnt get it cancelled, kill it", "reject", False),
+                               # Another verb or a comma before the cancel still asks for it.
+                               ("I don\u2019t have the money cancel it", "reject", False),
+                               ("don\u2019t just sit there cancel it", "reject", False),
+                               ("I don\u2019t even care cancel it", "reject", False),
+                               ("I can\u2019t even, cancel it", "reject", False)):
         got = approvals.words_intent(text)
         r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
 
