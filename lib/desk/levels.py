@@ -1,4 +1,4 @@
-"""Price levels: the buy-below / trim-above / entry state machine with re-arm (plan §9.1 step 6).
+"""Price levels: the buy-below / trim-above / entry state machine with re-arm.
 
 A confirmed thesis or change proposal arms a level. The monitor checks each armed level
 while the session is open:

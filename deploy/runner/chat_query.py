@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""Read-only ledger query for the chat bridge — SAFE BY CONSTRUCTION.
+"""Read-only ledger query for the desk — SAFE BY CONSTRUCTION.
 
-The `sqlite3` CLI is BANNED for the chat assistant because its shell ships dangerous SQL
-functions — `writefile()`/`readfile()`/`edit()` (filesystem write/read, NOT stopped by
-`-readonly`) and `load_extension()` (native code = RCE) — that a keyword denylist can't reliably
-catch (audit finding). This wrapper uses the Python `sqlite3` MODULE instead, where those
-functions simply DO NOT EXIST and extension loading is disabled by default. It also:
+It uses the Python ``sqlite3`` module, never the CLI: the CLI shell ships ``writefile()``,
+``readfile()``, ``edit()`` and ``load_extension()``, which a keyword denylist can't reliably
+catch. It also:
 
-  * opens the DB read-only (`file:...?mode=ro`) with `PRAGMA query_only=ON`,
+  * opens the DB read-only (``file:...?mode=ro``) with ``PRAGMA query_only=ON``,
   * accepts ONLY a single SELECT/WITH statement (no second statement, no DDL/DML),
   * caps the result set,
 
-so there is no filesystem write, no code-exec, and no DB mutation possible — regardless of the
-SQL text. The chat guard allows `python deploy/runner/chat_query.py "<sql>"` and denies `sqlite3`.
+so no filesystem write, code execution or DB mutation is possible, whatever the SQL text.
 
     chat_query.py "SELECT ... FROM decisions ORDER BY id DESC LIMIT 20"
     chat_query.py --schema         # table names + CREATE statements (from sqlite_master)
@@ -50,9 +47,8 @@ def _run(sql: str) -> int:
     except sqlite3.Error as e:
         print(f"cannot open ledger read-only: {e}", file=sys.stderr)
         return 1
-    # Wall-clock watchdog: the sqlite3 progress handler fires every N VM steps; once past the
-    # deadline, returning non-zero aborts the query (raises OperationalError). Bounds a runaway
-    # SELECT/recursive-CTE independently of the bridge's subprocess timeout.
+    # Wall-clock watchdog: past the deadline the progress handler returns non-zero, which
+    # aborts a runaway query (OperationalError).
     t0 = time.monotonic()
     con.set_progress_handler(lambda: 1 if (time.monotonic() - t0) > QUERY_DEADLINE_SEC else 0, 100_000)
     try:

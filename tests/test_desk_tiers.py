@@ -1,4 +1,4 @@
-"""events.filing_tier and events.event_type (plan §7.3, §18.9 G18 G19), and the index parser.
+"""events.filing_tier, events.event_type and the filing index parser.
 
 Run: .venv/bin/python tests/test_desk_tiers.py
 """

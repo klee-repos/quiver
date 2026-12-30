@@ -1,13 +1,10 @@
-"""Change proposals (plan §10.3-§10.4; §18.4 ``test_desk_changes.py``; §18.9 G6) and §8.3.
+"""Change proposals.
 
 State comes only from the real producers: ``seed_desk`` (the TEST_BOOK book: ANET 25 band 5,
 CEG 15 band 5, SGOV 60 cash band 10), ``events.load_company`` (TSM and SPCX companies, SOXX
-an ETF, all candidates), ``snapshot`` (``snapshot-commit`` on ``rh_snap`` with values
-changed; a second snapshot with a 25% lower equity is the real daily-loss halt),
-``findings.record_finding``, ``proposals.build_change`` and the tap
-(``approvals.handle_tap``). The card's ``tg_chat_id``/``tg_message_id`` are set with one
-UPDATE, as ``outbox.send_card`` does. The follow-up after a stale snapshot is built by
-``run_broker.Broker.follow_ups`` (§11.1 step 9).
+an ETF, all candidates), ``snapshot`` (a second one with a 25% lower equity is the daily-loss
+halt), ``findings.record_finding``, ``proposals.build_change`` and ``approvals.handle_tap``.
+The card's Telegram ids are set with one UPDATE, as ``outbox.send_card`` does.
 
 One seeded ledger is made once; each case starts from a copy of it in its own ``temp_root()``.
 """
@@ -320,7 +317,7 @@ def case_drop():
 
 # --- weights_risk -----------------------------------------------------------------------
 
-PLAN_RANGES = {   # §10.3 set_risk table: key -> (min, max, step just outside)
+PLAN_RANGES = {   # set_risk: key -> (min, max, step just outside)
     "daily_loss_halt_pct": (5, 50, 0.01), "min_buying_power_buffer": (0, 1000, 0.01),
     "min_trade_notional": (1, 500, 0.01), "requote_tolerance_pct": (0.25, 5, 0.01),
     "cash_floor_pct": (0, 100, 0.01), "per_name_max_pct": (1, 100, 0.01), "margin_of_safety_pct": (0, 50, 0.01),
@@ -332,7 +329,7 @@ PLAN_RANGES = {   # §10.3 set_risk table: key -> (min, max, step just outside)
 def case_weights_risk():
     with case() as c:
         c.snap()
-        # A change that leaves the cash sleeve out is balanced on it (§10.6): ANET 26 -> SGOV 59.
+        # A change that leaves the cash sleeve out is balanced on it: ANET 26 -> SGOV 59.
         r.ok("weights_risk: set_weights without the cash sleeve is balanced on it",
              (lambda b: [(x["ticker"], x["target_weight"]) for x in b["change"]["changes"]])(
                  propose(c, weights(("ANET", 26)))) == [("ANET", 26.0), ("SGOV", 59.0)])
@@ -692,7 +689,7 @@ def case_follow_up():
                  t["ok"] and t["answer"] == "Approved. I send it at 9:40 AM ET on Thursday, August 6."
                  and c.prop(fu)["state"] == "approved" and exec_jobs(c) == 1 and not t["touch"]
                  and dict(held) == {"status": "queued", "not_before": "2026-08-06T13:40:00Z"}, (t, held))
-    with case() as c:                                   # halted (G6)
+    with case() as c:                                   # halted
         c.halt()
         ch, res = confirm(c, weights(("ANET", 30), ("SGOV", 55)))
         fu = _fu_checks(c, "halted", ch, res)
@@ -700,7 +697,7 @@ def case_follow_up():
             t = tap(c, fu)
             r.ok("follow_up: halted: Approve is refused (G6)",
                  not t["ok"] and "halted" in t["answer"] and c.prop(fu)["state"] == "pending" and exec_jobs(c) == 0, t)
-    with case() as c:                                   # KILL (G6)
+    with case() as c:                                   # KILL
         c.snap()
         c.root.kill.write_text("stop")
         ch, res = confirm(c, weights(("ANET", 30), ("SGOV", 55)))
@@ -852,7 +849,7 @@ def case_preview():
             r.ok("preview: an SGOV ticker gets no leg (refused, nothing else to do)", "SGOV" in e, e)
         r.eq("preview: no SGOV order row ever", c.one("SELECT COUNT(*) n FROM orders WHERE ticker='SGOV'")["n"], 0)
     with case() as c:
-        # §10.4: set_thesis implies a trade only when the quote is at or under the new buy_below.
+        # set_thesis implies a trade only when the quote is at or under the new buy_below.
         c.snap()
         f = c.finding()
         built = propose(c, thesis("ANET", dcf([f], [f], [f])))
@@ -922,8 +919,7 @@ def case_one_open_card():
         p2 = propose(c, {"kind": "set_premise", "text": "AI, energy and the grid need each other. " * 8, "goal": g})
         r.eq("one_open: a new premise supersedes the old one", p2["superseded"], [p1["proposal_id"]])
     with case() as c:
-        # A ledger from before the rule: two pending ANET theses (the old producer, which
-        # superseded nothing). The monitor's sweep keeps the newest.
+        # Two pending ANET theses, as an older ledger holds them: the monitor's sweep keeps the newest.
         c.snap()
         val = {"method": "price_levels", "reason": "test levels"}
         keep = proposals.supersede_changes
@@ -979,7 +975,7 @@ def case_plain_card():
              in text, text)
 
 
-# --- owner_chat (§10.6: a plan change the owner asks for applies at once) ---------------------
+# --- owner_chat: a plan change the owner asks for applies at once -------------------
 
 _MID = [700]
 

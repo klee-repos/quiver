@@ -1,37 +1,22 @@
 """Benchmark window returns for the decision-memory scorecard (PURE).
 
-WHAT THIS IS FOR. ``outcomes.benchmark_return`` is the market leg that turns a raw
-directional return into ``alpha`` -- the excess that ``lib.memory.score_return``
-prefers. The track record reads it; no order path does. It used to be supplied by
-the LLM orchestrator, which is why it was NULL on most
-rows and wrong on the rest. This module is the deterministic replacement: given a
-benchmark's daily closes and the trading calendar, it returns the fractional move
-over one decision's own holding window, or refuses with a reason.
+Given a benchmark's daily closes and the trading calendar, return the fractional move over
+one decision's holding window (``outcomes.benchmark_return``, which ``lib.memory.score_return``
+turns into alpha), or refuse with a reason. No order path reads it.
 
-THE RULE THAT MATTERS. The defect this replaces was a silently-substituted STALE
-close: a series that stopped at 2026-07-02 was used to price a window ending
-2026-07-06, understating the benchmark by 2.2x. So the anchor rule admits no
-walk-back over a missing observation:
+THE ANCHOR RULE. No walk-back over a missing observation:
 
     The anchor for a target date is the LAST TRADING SESSION on or before it, and
     that session MUST be present in the series. Never any other date.
 
-A lag tolerance cannot express this. The legitimate 2026-07-02 -> 2026-07-06 gap is
-four calendar days (July 4th observed on Friday the 3rd), the same width as the
-defect, so length alone cannot separate "the market was closed" from "the series was
-truncated" -- only the calendar can. This also rejects an interior hole: a series of
-{07-02, 07-09} asked for 07-06 refuses, because 07-06 was a real session and is
-absent.
+A lag tolerance cannot replace it: only the calendar tells a market holiday from a truncated
+series.
 
-PURITY / THE DECISION WALL. Stdlib only, no network, no configuration, no ledger,
-no clock. The session calendar is INJECTED by the caller (``tick.py`` glue reads it
-from pandas_market_calendars) rather than imported here, which keeps this module
-offline-testable and free of the calendar dependency and its clock seam. Returns are
-FRACTIONS (0.01 == 1%), matching the rest of the repo.
+PURITY. Stdlib only: no network, config, ledger or clock. The session calendar is INJECTED
+by the caller. Returns are FRACTIONS (0.01 == 1%).
 
-Every entry point returns ``(value_or_None, reason)``. A refusal is never an
-exception and never a fallback guess: the caller writes NULL, and NULL simply means
-the scorecard grades that row on its absolute return, exactly as it did before.
+Every entry point returns ``(value_or_None, reason)``: a refusal is never an exception and
+never a guess. The caller writes NULL, and the row is graded on its absolute return.
 """
 
 from __future__ import annotations
@@ -62,12 +47,8 @@ def _day(raw) -> Optional[str]:
 
 def session_anchor(series: Dict[str, float], target_date: str,
                    sessions: Iterable[str]) -> Tuple[Optional[str], str]:
-    """The date whose close prices ``target_date``, or (None, reason).
-
-    The last session on or before ``target_date`` -- which must be present in
-    ``series``. There is deliberately NO search past it: a missing session means the
-    series is incomplete for this window, not that an earlier close may stand in.
-    """
+    """The date whose close prices ``target_date``, or (None, reason): the last session on
+    or before it, which must be present in ``series``. Never search past it."""
     day = _day(target_date)
     if day is None:
         return None, f"unusable target date {target_date!r}"
@@ -77,12 +58,8 @@ def session_anchor(series: Dict[str, float], target_date: str,
     known = sorted({s for s in (_day(x) for x in sessions) if s is not None})
     if not known:
         return None, "no session calendar supplied"
-    # COVERAGE FIRST. If the calendar stops before the target, we cannot know whether
-    # the target was a session, so "the last session on or before it" is unanswerable.
-    # Without this the rule silently degrades into the walk-back it exists to forbid:
-    # a calendar bounded by the series' own last observation makes the anchor collapse
-    # onto that observation, which is trivially present, so the refusal can never fire
-    # at the END of a series -- exactly where the original defect lived.
+    # COVERAGE FIRST. If the calendar stops before the target, we can't know that the
+    # target was a session, and the rule would silently become a walk-back.
     if day > known[-1]:
         return None, (f"session calendar ends {known[-1]}, before target {day}; "
                       "cannot tell a market closure from a truncated series")

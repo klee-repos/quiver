@@ -1,12 +1,9 @@
 """US equity market-hours logic.
 
-All time math is done in America/New_York via zoneinfo (never trusting the
-OS timezone), and session validity comes from the NYSE (XNYS) calendar in
-pandas_market_calendars, which correctly handles holidays and half-day early
-closes. A bare weekday check would happily trade on Thanksgiving.
+All time math is in America/New_York via zoneinfo (never the OS timezone). Session validity
+comes from the NYSE (XNYS) calendar (holidays and early closes), never a bare weekday check.
 
-CLI: ``python -m lib.market`` prints a one-line JSON status the orchestrator
-can parse.
+CLI: ``python -m lib.market`` prints a one-line JSON status.
 """
 
 from __future__ import annotations
@@ -20,11 +17,8 @@ from zoneinfo import ZoneInfo
 ET = ZoneInfo("America/New_York")
 
 # --- injectable clock (TEST / BACKTEST ONLY) --------------------------------
-# Live trading NEVER touches this. With the override unset (the only state a live
-# tick is ever in), now_et() is byte-identical to datetime.now(ET) — the sole added
-# cost is one `is not None` check. A historical replay pins the clock so that the
-# ledger day-key (market.trading_day_et(), read from the OS clock in tick.py, NOT
-# from now_iso) and every XNYS session check resolve to the SIMULATED instant.
+# Live code never sets it: unset, now_et() is datetime.now(ET). A replay pins it so that the
+# ledger day-key (market.trading_day_et()) and every session check use the SIMULATED instant.
 _now_override: "datetime | None" = None
 
 
@@ -130,7 +124,7 @@ def sessions_between(start: datetime, end: datetime) -> list:
 
 def session_close_et(now: datetime | None = None) -> tuple:
     """``(session_date, close_dt)`` of the session that is open at ``now``, else of the
-    next session. A proposal expires at this close (plan §10.1 rule 2)."""
+    next session. A proposal expires at this close."""
     now = (now or now_et()).astimezone(ET)
     for day, _open, close in sessions_between(now, now + timedelta(days=12)):
         if close > now:
@@ -155,7 +149,7 @@ HOLD_CLOSE_MARGIN = ORDER_CLOSE_MARGIN + timedelta(minutes=1)
 
 
 def held_send_et(now: datetime | None = None, *, close_margin: timedelta = HOLD_CLOSE_MARGIN) -> "tuple | None":
-    """When an order approved at ``now`` can go to the broker (plan §10.5 check 4).
+    """When an order approved at ``now`` can go to the broker.
 
     None while the session is open and ``close_margin`` or more from its close: the order
     goes at once. Otherwise ``(send_dt, close_dt)``: ``SEND_AFTER_OPEN`` after the next
@@ -226,6 +220,6 @@ def status() -> dict:
 if __name__ == "__main__":
     try:
         print(json.dumps(status()))
-    except Exception as e:  # never crash the orchestrator's open-check
+    except Exception as e:  # never crash the caller's open-check
         print(json.dumps({"open": False, "error": str(e)}))
         sys.exit(1)

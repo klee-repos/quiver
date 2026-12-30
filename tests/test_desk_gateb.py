@@ -1,8 +1,8 @@
-"""Regression cases for the gate B review fixes of 2026-10-28 that have no home suite.
+"""Cross-module safety cases: escaping, job and query limits, load failures, review and audit halts.
 
-Each block names its finding. The ledger comes from the real producers (``seed_desk``, the
-real tools through ``lib.desk.tools.call``, ``store.create_event``). No network, no LLM, no
-broker. Run: ``.venv/bin/python tests/test_desk_gateb.py``.
+The ledger comes from the real producers (``seed_desk``, the real tools through
+``lib.desk.tools.call``, ``store.create_event``). No network, no LLM, no broker.
+Run: ``.venv/bin/python tests/test_desk_gateb.py``.
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ def result(res):
     return {"_error": text} if res.get("is_error") else json.loads(text)
 
 
-# --- SEC-2: the analyst's text is escaped like the desk's -----------------------------
+# --- the analyst's text is escaped like the desk's -----------------------------------
 with temp_root() as root:
     seed_desk(root, load=False)
     ctx, tp = ctx_for(root, "analyst", job=agent.JobState(job_id=1, kind="deep_dive"))
@@ -89,7 +89,7 @@ with temp_root() as root:
     r.ok("SEC-2: a bare < and > survive as text", "&lt;40%" in sent and "&gt;42%" in sent, sent)
     r.eq("SEC-2: a NUL in model text does not crash the renderer", outbox.render_model_text("a\x00 9 \x00b"), "a 9 b")
 
-# --- SEC-4: a job records the verdict of its own event only ---------------------------
+# --- a job records the verdict of its own event only ----------------------------------
 with temp_root() as root:
     seed_desk(root, load=False)
     with root.led().connect() as c:
@@ -121,7 +121,7 @@ with temp_root() as root:
                                                      "rationale": "x", "evidence": []}))
     r.ok("SEC-4: a deep-dive job proposes no event trade", "_error" in trade2, trade2)
 
-# --- SEC-5: one desk update is one line; a hit names its author -----------------------
+# --- one desk update is one line; a hit names its author ------------------------------
 with temp_root() as root:
     seed_desk(root, load=False)
     import chat_bridge
@@ -142,7 +142,7 @@ with temp_root() as root:
     hits = result(tools.call(dctx, "search_research", {"query": "prefers sell ANET", "kinds": ["note"]})).get("hits", [])
     r.ok("SEC-5: a note hit names its author", hits and hits[0].get("created_by") == "analyst", hits)
 
-# --- SEC-6: refresh_portfolio reuses a queued snapshot job ----------------------------
+# --- refresh_portfolio reuses a queued snapshot job -----------------------------------
 with temp_root() as root:
     seed_desk(root, load=False)
     dctx, _ = ctx_for(root, "desk", turn=agent.TurnState())
@@ -152,7 +152,7 @@ with temp_root() as root:
         n = c.execute("SELECT COUNT(*) FROM broker_jobs WHERE kind='snapshot' AND status='queued'").fetchone()[0]
     r.eq("SEC-6: three refresh calls queue one snapshot job", n, 1)
 
-# --- SEC-8: ledger_query stops a huge result during the fetch -------------------------
+# --- ledger_query stops a huge result during the fetch --------------------------------
 with temp_root() as root:
     seed_desk(root, load=False)
     dctx, _ = ctx_for(root, "desk", turn=agent.TurnState())
@@ -165,7 +165,7 @@ with temp_root() as root:
     r.ok("SEC-8: a normal query still works", small.get("rows"), small)
 
 
-# --- D8: a failed load stops desk-seed; the sweep baselines a company it sees first ---
+# --- a failed load stops desk-seed; the sweep baselines a company it sees first -------
 class Fail503(SecFixtures):
     """The captured SEC answers, with CEG's submissions list failing (503) while ``fail`` is set."""
 
@@ -205,7 +205,7 @@ with temp_root() as root:
     r.ok("D8: tick.main returns 1 for desk-seed ok false (source check)",
          'args.cmd == "desk-seed"' in Path(tick.__file__).read_text(encoding="utf-8"))
 
-# --- M8 / M2: the result text after a send --------------------------------------------
+# --- the result text after a send --------------------------------------------------
 part = notify.render_execution_result({"id": 41, "legs": [
     {"ticker": "SMH", "side": "sell", "state": "cancelled", "quantity": 1.0, "fill_quantity": 0.4,
      "fill_avg_price": 300.0, "submitted_at": "2026-08-05T14:00:00Z"}]})
@@ -221,7 +221,7 @@ skip = notify.render_execution_result({"id": 43, "reason": "the market closed", 
     {"ticker": "CEG", "side": "buy", "state": "skipped", "skip_reason": "not_placed", "submitted_at": None}]})
 r.ok("M2: a proposal with no sent leg still says 'I placed nothing'", skip.startswith("I placed nothing for #43"), skip)
 
-# --- M6: the review hook checks Robinhood's own quote ---------------------------------
+# --- the review hook checks Robinhood's own quote ----------------------------------
 import broker_guard  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
@@ -249,7 +249,7 @@ r.eq("M6: a venue time ahead of our clock is not aged (exec-check already checke
 ok, why, _ = broker_guard.review_verdict({**_leg, "ticker": "ANET"}, _review(300.0), now=_now, tolerance_pct=1.5)
 r.ok("M6: a review for another symbol fails before the quote check", ok == 0 and "another symbol" in why, why)
 
-# --- M7: an audit failure halts the day even before the day's first baseline -----------
+# --- an audit failure halts the day even before the day's first baseline -----------
 import test_desk_execution as tde  # noqa: E402
 
 with tde.case("gateb audit no baseline", at="2026-08-04T19:00:00Z", snap=False) as c:
@@ -263,7 +263,7 @@ with tde.case("gateb audit no baseline", at="2026-08-04T19:00:00Z", snap=False) 
     r.eq("M7: the day is halted with no prior baseline (no KILL write needed)", c.led.is_halted("2026-08-05"), True)
     r.ok("M7: the audit pages", any("place call" in str(p) for p in c.pages.sent), c.pages.sent)
 
-# --- D6: the chat bridge's start limit is in [Unit], where systemd reads it -------------
+# --- the chat bridge's start limit is in [Unit], where systemd reads it ------------
 _sec, _keys = None, {}
 for _ln in (REPO / "deploy" / "quiver-chat.service").read_text(encoding="utf-8").splitlines():
     _ln = _ln.strip()

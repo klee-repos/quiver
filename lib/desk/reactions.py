@@ -1,4 +1,4 @@
-"""The 73 emoji that Telegram Bot API 10.3 allows as a message reaction (plan §4.2).
+"""The 73 emoji that Telegram Bot API 10.3 allows as a message reaction.
 
 Stored exactly as Telegram lists them. Note `✍` is U+270D with no U+FE0F. A model often
 sends `❤️` or `✍️` with U+FE0F: ``normalize`` strips it before the lookup.

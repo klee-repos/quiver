@@ -52,9 +52,8 @@ systemctl stop quiver-broker.path 2>/dev/null || true
 while systemctl is-active --quiet quiver-broker.service; do sleep 5; done   # never stop it mid-order
 trap 'systemctl is-active --quiet quiver-broker.path || echo "broker paused: fix and re-run update.sh"' EXIT
 
-# A ff-only pull would refuse on a dirty tree anyway; check first so we can give a clear
-# message and protect a box-side config.yaml edit (the one tracked file someone might tweak
-# in place — e.g. flipping dry_run to watch a tick). Untracked files (.gcp-provisioned) ignored.
+# A ff-only pull refuses a dirty tree anyway; check first for a clear message, and to protect
+# a box-side config.yaml edit. Untracked files are ignored.
 echo "[2/6] verifying the working tree is clean"
 DIRTY="$(git_q status --porcelain --untracked-files=no)"
 if [ -n "$DIRTY" ]; then
@@ -90,7 +89,7 @@ if grep -qE '^(requirements\.lock\.txt|pyproject\.toml)$' <<<"$CHANGED"; then
   asq sh -c "cd '$QUIVER_HOME' && .venv/bin/pip install -q -r requirements.lock.txt"
   asq sh -c "cd '$QUIVER_HOME' && .venv/bin/pip install -q -e . --no-deps"
 fi
-# git deleted quiver_eve/, but its gitignored node_modules/ stays on disk.
+# Remove a quiver_eve/ that git no longer tracks (its gitignored node_modules/ remains).
 if [ -d "$QUIVER_HOME/quiver_eve" ] && [ -z "$(git_q ls-files quiver_eve)" ]; then
   rm -rf "$QUIVER_HOME/quiver_eve" && echo "  removed quiver_eve/"
 fi
@@ -121,9 +120,8 @@ systemctl start quiver-worker.path quiver-claude-update.timer quiver-backup.time
 # healthcheck. NEVER restart quiver-broker.service here.
 grep -qE '^deploy/quiver-worker\.path$' <<<"$CHANGED" && systemctl restart quiver-worker.path
 
-# The offline HEALTHCHECK gates every restart: config, the XNYS calendar, the ledger schema,
-# every import, the guard self-test. No network, no broker. setup.sh runs the same gate at
-# [9/9]. If it fails, the new code is on disk, but the broker path stays stopped.
+# The offline HEALTHCHECK gates every restart (no network, no broker); setup.sh runs the same
+# gate at [9/9]. If it fails, the new code is on disk, but the broker path stays stopped.
 echo "[6/6] offline healthcheck (restart gate)"
 if ! asq bash -c "cd '$QUIVER_HOME' && set -a; . /etc/quiver/quiver.env 2>/dev/null; set +a; exec .venv/bin/python deploy/runner/healthcheck.py"; then
   echo "HEALTHCHECK FAILED on $NEW — NOT restarting the chat bridge, the timer, or the broker path."; exit 1

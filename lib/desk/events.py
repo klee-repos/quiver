@@ -1,4 +1,4 @@
-"""Events: the filing tier rule (plan §7.3) and the monitor's event sweeps.
+"""Events: the filing tier rule and the monitor's event sweeps.
 
 ``filing_tier`` and ``event_type`` come first. They are pure: no I/O, no clock. The
 sweep functions follow them.
@@ -61,10 +61,10 @@ def _base_tier(form: str, items, exhibits) -> str:
 
 
 def filing_tier(form, items=None, exhibits=None) -> str:
-    """``redecide``, ``record`` or ``ignore`` for one filing (§7.3).
+    """``redecide``, ``record`` or ``ignore`` for one filing.
 
     The ``/A`` of a redecide or record form is ``record``. The ``/A`` of an ignore form
-    stays ``ignore`` (``SC 13G/A``, ``SCHEDULE 13G/A``, ``4/A``: §18.9 G18)."""
+    stays ``ignore`` (``SC 13G/A``, ``SCHEDULE 13G/A``, ``4/A``)."""
     f = _form(form)
     if f.endswith("/A"):
         return "ignore" if _base_tier(f[:-2].strip(), items, exhibits) == "ignore" else "record"
@@ -73,11 +73,11 @@ def filing_tier(form, items=None, exhibits=None) -> str:
 
 def event_type(form, items=None) -> str:
     """``earnings`` for an ``8-K`` with item 2.02, else ``filing``. A 6-K has no item codes,
-    so a 6-K with an EX-99 exhibit makes a ``filing`` event (§18.9 G19)."""
+    so a 6-K with an EX-99 exhibit makes a ``filing`` event."""
     return "earnings" if _form(form) == "8-K" and EARNINGS_ITEM in _items(items) else "filing"
 
 
-# --- load_company (§7.7) and the EDGAR sweep (§9.1 step 4) ----------------------------
+# --- load_company and the EDGAR sweep -------------------------------------------------
 
 import json  # noqa: E402
 import logging  # noqa: E402
@@ -97,7 +97,7 @@ XBRL_FORMS = ("10-K", "10-Q", "20-F", "40-F")
 
 
 class Seams:
-    """The network seams of ingestion (plan §18.2). Each default is the production call."""
+    """The network seams of ingestion. Each default is the production call."""
 
     def __init__(self, *, client=None, price_fn=None, market_cap_fn=None, technicals_fn=None,
                  next_earnings_fn=None, top_fn=None, av_key=None, av_opener=None, news_fetch=None):
@@ -135,7 +135,7 @@ def _ingest(led, client, *, ticker, cik, filing) -> dict:
 
 
 def compute_company_metrics(led, ticker: str, *, cik, settings: dict, seams: Seams) -> dict | None:
-    """The §8.1 metrics row of a company (run after each XBRL ingest and at the day's first
+    """The metrics row of a company (run after each XBRL ingest and at the day's first
     monitor run)."""
     with led.connect() as conn:
         try:
@@ -150,8 +150,7 @@ def compute_company_metrics(led, ticker: str, *, cik, settings: dict, seams: Sea
 
 def lookthrough_union(conn, fund: str, threshold_pct: float = LOOKTHROUGH_PCT) -> list:
     """The look-through companies of ``fund`` from BOTH sources (the yfinance top 10 and
-    the latest N-PORT), each at its larger weight. One source alone misses names: for SOXX
-    the yfinance top 10 gives 5 of the 8 N-PORT names at or above 5%."""
+    the latest N-PORT), each at its larger weight: one source alone misses names."""
     fund = str(fund).upper()
     comp = store.get_company(conn, fund)
     if comp and comp.get("kind") in ("cef", "crypto_etf", "cash"):
@@ -192,7 +191,7 @@ def held_etf_weights(conn, ticker: str) -> list:
 
 def load_company(led, ticker: str, *, settings: dict, seams: Seams, status: str = "candidate",
                  status_reason: str | None = None, sleeve: str | None = None, depth: int = 0) -> dict:
-    """Ingest a company or fund (§7.7). Every existing filing is stored as ``baseline``, so
+    """Ingest a company or fund. Every existing filing is stored as ``baseline``, so
     loading creates no event. Returns a summary; an unknown ticker raises
     ``edgar.UnknownTicker``."""
     ticker = str(ticker).upper().strip()
@@ -283,7 +282,7 @@ def _is_lookthrough(conn, company: dict) -> bool:
 
 
 def sweep(led, *, settings: dict, seams: Seams, statuses=("holding", "watch", "candidate")) -> dict:
-    """One EDGAR sweep (§9.1 step 4): insert each new accession with its tier, ingest what
+    """One EDGAR sweep: insert each new accession with its tier, ingest what
     the tier asks, and create the filing, earnings and look-through events."""
     client = seams.client
     now = store.now_iso()
@@ -428,7 +427,7 @@ def _xbrl_retry(led, client, *, settings, seams) -> None:
 
 def queue_analysis(led, *, now: str, limit: int = 6) -> list:
     """Move up to ``limit`` groups of ``new`` events (oldest first) to ``queued`` and insert
-    one ``analyze_event`` job for each group (§9.1 step 9). The new ``news`` events of one
+    one ``analyze_event`` job for each group. The new ``news`` events of one
     ticker are one group: three outlets with the same story get one analysis. The job's
     ``event_id`` is the oldest event of the group and ``also`` lists the others. Every other
     event is a group of one. A ``drift`` event is never queued."""

@@ -1,4 +1,4 @@
-"""The learning loop (plan §6.5): the decision journal, its grades, the lessons and the
+"""The learning loop: the decision journal, its grades, the lessons and the
 owner's rules.
 
 The loop has four parts.
@@ -26,7 +26,7 @@ The loop has four parts.
    owner gets a fixed notice with each new or retired rule (a planted rule is seen at once).
    Every desk turn and every analyst job sees the active rules. A rule outranks a lesson.
 
-This module is on the research side of the decision wall (``tests/test_units.py`` W2). It
+This module is on the research side of the decision wall. It
 reads no limit, sizes nothing and approves nothing. Its output goes to the models as
 context only.
 """
@@ -289,8 +289,8 @@ def call_was_right(fc: dict) -> Optional[bool]:
 
 
 def _tag_lessons(conn, fc: dict, now_iso: str) -> None:
-    """ACE's counters, from the ground truth: each active lesson the resolved call cited
-    counts one helpful (the call was right) or one harmful (it was wrong)."""
+    """From the ground truth: each active lesson the resolved call cited counts one helpful
+    (the call was right) or one harmful (it was wrong)."""
     right = call_was_right(fc)
     if right is None:
         return
@@ -482,7 +482,7 @@ def _retire(conn, lesson_id: int, reason: str, job_id, now_iso: str, *, by: str,
 
 def _resolved_evidence(conn, ids, *, minimum: int) -> list:
     """The cited forecast ids, each resolved. An open forecast is refused: its outcome is
-    not known yet (the outcome embargo)."""
+    not known yet."""
     if ids is not None and not isinstance(ids, (list, tuple)):
         raise LessonError("evidence must be a list of forecast ids")
     out = []

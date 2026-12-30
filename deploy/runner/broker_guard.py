@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The broker hook: the mechanical gate on every tool call of the broker model (plan §11.3).
+"""The broker hook: the mechanical gate on every tool call of the broker model.
 
 ``deploy/runner/settings.json`` runs this file before EVERY tool call (PreToolUse, matcher
 ``.*``) and, with ``--record-review``, after each ``review_equity_order`` (PostToolUse).
@@ -193,7 +193,7 @@ def _dec(v, places: int):
 
 
 def _styled(leg) -> bool:
-    """A limit or stop leg (owner, 2026-11-09). A leg with no type is a market leg."""
+    """A limit or stop leg. A leg with no type is a market leg."""
     try:
         typ = leg["type"]
     except (KeyError, IndexError):

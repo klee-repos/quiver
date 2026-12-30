@@ -1,14 +1,10 @@
-"""Prompt loader — every LLM prompt in this app lives in prompts/*.md, not in code.
+"""Prompt loader: every LLM prompt lives in prompts/*.md, not in code.
 
-The pattern, app-wide: a prompt is editable markdown you can tune without touching
-Python. ``load_prompt('name')`` reads ``prompts/name.md`` (sub-paths like
-'agents/trader' map to ``prompts/agents/trader.md``). Pass ``**kwargs`` ONLY when
-the prompt is a Python ``.format`` template; agent prompts that carry langchain
-``{placeholders}`` (filled downstream by ChatPromptTemplate) are loaded raw with no
-kwargs so their braces pass through untouched.
+``load_prompt('name')`` reads ``prompts/name.md`` (sub-paths like 'a/b' map to
+``prompts/a/b.md``). Pass ``**kwargs`` ONLY when the prompt is a Python ``.format``
+template; without kwargs it is returned raw, so its braces pass through.
 
-Cached after first read (the per-tick process is short-lived, so the cache never
-goes stale in practice).
+Cached after the first read: a long-running process sees a prompt edit only after a restart.
 """
 
 from __future__ import annotations
@@ -29,6 +25,6 @@ def _read(name: str) -> str:
 
 def load_prompt(name: str, **kwargs) -> str:
     """Return prompts/<name>.md. With kwargs, ``.format(**kwargs)`` the template;
-    without, return it raw (so langchain placeholders survive)."""
+    without, return it raw."""
     text = _read(name)
     return text.format(**kwargs) if kwargs else text

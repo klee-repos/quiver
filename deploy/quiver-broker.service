@@ -15,7 +15,7 @@ Environment=DISABLE_AUTOUPDATER=1
 Environment=QUIVER_TICK_LOG=/var/log/quiver/tick.log
 ExecStart=/opt/quiver/.venv/bin/python /opt/quiver/deploy/runner/run_broker.py
 # Each execute job has 600 s. A killed run is safe: the next run reconciles 'placing' legs
-# by symbol, side, amount and time (§11.1 step 4).
+# by symbol, side, amount and time.
 RuntimeMaxSec=3600
 Restart=no
 NoNewPrivileges=true

@@ -1,8 +1,6 @@
-"""Safe URL fetch (plan §7.9): scheme and address checks, IP pinning, redirects, caps, store.
+"""Safe URL fetch: scheme and address checks, IP pinning, redirects, caps, store.
 
-Every fetch goes through ``FakeResolver`` and ``FakeConn``. The page body is the real
-``ex991`` capture (the ANET Q2 2026 EX-99.1, served by sec.gov). A redirect or a refusal
-is a status and a header with no body. One last case runs the production connector
+Fetches go through ``FakeResolver`` and ``FakeConn``. The last case runs the production connector
 against a loopback ``http.server`` with ``fetch_url``'s checks bypassed.
 """
 
@@ -293,9 +291,8 @@ finally:
     srv.shutdown()
     srv.server_close()
 
-# Gate B SEC-3: a server on the loopback address that drips the status line, the headers or
-# the body one byte each 0.3 s. A socket timeout limits one read only; the deadline timer
-# must end the whole fetch at its time limit (1 s here), not after 7 to 9 s.
+# A server that drips one byte each 0.3 s: a socket timeout limits one read only, so the
+# deadline timer must end the whole fetch at its limit (1 s here).
 import socket as _socket  # noqa: E402
 import time as _time  # noqa: E402
 

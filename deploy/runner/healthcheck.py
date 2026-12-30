@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The box self-test (plan §15.5). setup.sh and update.sh gate on it.
+"""The box self-test. setup.sh and update.sh gate on it.
 
 Offline mode (no flag) uses no network and no broker. It proves that the box loads the
 config and the XNYS calendar, applies the full ledger schema, imports every module and
@@ -8,7 +8,7 @@ the units need.
 
 Live mode (``--live``) runs the offline checks and then the live checks: the units and
 their walls, the live ledger, the Claude logins, the desk tools, Robinhood, SEC EDGAR,
-Telegram and Alpha Vantage. Run it by hand at the cutover and after a re-auth.
+Telegram and Alpha Vantage. Run it by hand after setup and after a re-auth.
 
 The script prints one JSON line ``{"ok": bool, "checks": {...}}``. Each value is ``ok``,
 ``FAIL: <reason>``, ``WARN: <reason>`` or ``SKIP: <reason>``. Only a FAIL makes ``ok``
@@ -37,14 +37,14 @@ if str(_REPO) not in sys.path:
 
 BOX_ROOT = Path("/opt/quiver")
 
-# §15.3: the five required keys. ALPHA_VANTAGE_API_KEY is optional (a warning when empty).
+# The five required keys. ALPHA_VANTAGE_API_KEY is optional (a warning when empty).
 REQUIRED_ENV = ("CLAUDE_CODE_OAUTH_TOKEN", "RH_ACCOUNT_NUMBER", "TELEGRAM_BOT_TOKEN",
                 "TELEGRAM_ALLOWED_CHAT_IDS", "SEC_USER_AGENT")
 # Values that a check result must never show.
 SECRET_ENV = REQUIRED_ENV + ("ALPHA_VANTAGE_API_KEY", "TELEGRAM_ALERT_CHAT_IDS", "ANTHROPIC_API_KEY")
 
 SDK_VERSION = "0.2.174"
-# The broker hook's onFailure: "block" needs this CLI version or later (§11.3).
+# The broker hook's onFailure: "block" needs this CLI version or later.
 MIN_CLAUDE = (2, 1, 295)
 
 CORE_MODULES = ("lib.sizing", "lib.portfolio", "lib.goal", "lib.universe", "lib.runlock",
@@ -54,14 +54,14 @@ RUNNERS = ("run_monitor", "run_worker", "run_broker", "broker_guard", "chat_brid
 RUNBOOKS = ("prompts/desk.md", "prompts/analyst.md", "prompts/news_classifier.md",
             "prompts/broker.md", "prompts/reflector.md", "EXECUTE.md", "SNAPSHOT.md", "QUERY.md")
 
-# §6.1: the new columns on the existing tables.
+# The new columns on the existing tables.
 ORDERS_COLUMNS = ("proposal_id", "leg_seq", "quote_at_proposal", "clamped_from", "check_quote",
                   "checked_at", "reconcile_attempts", "skip_reason", "review_ok", "review_json",
                   "reviewed_at")
 TARGET_PORTFOLIO_COLUMNS = ("entry_price_max",)
 BROKER_JOBS_COLUMNS = ("recovery", "not_before")
 
-# §11.3: the two hooks of deploy/runner/settings.json, and the canary hook.
+# The two hooks of deploy/runner/settings.json, and the canary hook.
 GUARD = "/opt/quiver/.venv/bin/python /opt/quiver/deploy/runner/broker_guard.py"
 EXPECTED_SETTINGS_HOOKS = {
     "PreToolUse": [{"matcher": ".*", "hooks": [
@@ -75,13 +75,13 @@ EXPECTED_CANARY_HOOKS = {
         {"type": "command", "command": "/bin/false", "timeout": 30, "onFailure": "block"}]}],
 }
 
-# Live: the units that must be active, and the wall of each service (§15.1).
+# Live: the units that must be active, and the wall of each service.
 LIVE_UNITS = ("quiver-chat.service", "quiver-worker.path", "quiver-broker.path", "quiver.timer",
               "quiver-backup.timer", "quiver-claude-update.timer")
 HIDE_BROKER_OAUTH = ("quiver-chat.service", "quiver-worker.service", "quiver.service")
 CLAUDE_DESK = "/opt/quiver/state/claude-desk"
 CLAUDE_BROKER = "/opt/quiver/state/claude-config"
-# §15.3: the code holds these defaults. quiver.env sets one only to override it.
+# The code holds these defaults. quiver.env sets one only to override it.
 MODEL_DEFAULTS = {
     "QUIVER_DESK_MODEL": "claude-sonnet-5-5",
     "QUIVER_ANALYST_MODEL": "claude-opus-5-5",
@@ -148,7 +148,7 @@ def check_market(env: dict):
 
 
 def _schema_faults(conn) -> list:
-    """The §6.1 tables, the 12 FTS5 triggers and the new columns that ``conn`` lacks."""
+    """The desk tables, the 12 FTS5 triggers and the new columns that ``conn`` lacks."""
     from lib.desk import store
     rows = conn.execute("SELECT name, type FROM sqlite_master").fetchall()
     tables = {n for n, t in rows if t == "table"}

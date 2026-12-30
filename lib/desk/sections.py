@@ -1,4 +1,4 @@
-"""Filing text: HTML to text, sections by form, the index page, risk diffs, ingest (plan §7.4).
+"""Filing text: HTML to text, sections by form, the index page, risk diffs, ingest.
 
 ``html_to_text`` uses BeautifulSoup with lxml. It drops ``script``, ``style`` and the hidden
 ``ix:header``, writes one line per block element and one tab-separated line per table row.
@@ -218,7 +218,7 @@ def _item_key(base: str, part: Optional[str], num: str, title: str) -> Optional[
     if base == "10-K":
         return num if num in KEYS_10K else None
     if base == "10-Q":
-        # Some issuers (CEG) print Part I "Item 4. Controls and Procedures" after Part II.
+        # Some issuers print Part I "Item 4. Controls and Procedures" after Part II.
         if num == "4" and "CONTROLS AND PROCEDURES" in title.upper():
             part = "I"
         return f"{part}-{num}" if part in KEYS_10Q and num in KEYS_10Q[part] else None
@@ -302,7 +302,7 @@ def split_parts(text: str, form: str, size: int = PART_MAX) -> list:
 
 
 def split_sections(text: str, form: str) -> list:
-    """``[(key, title, text)]`` for one document by form (§7.4 rule 4). 8-K, 6-K and 40-F
+    """``[(key, title, text)]`` for one document by form. 8-K, 6-K and 40-F
     give one ``<form>:body``. A form with no heading match gives ``<form>:part-N``."""
     text = str(text or "")
     form = str(form or "").strip().upper()
@@ -440,7 +440,7 @@ def _previous_section(conn, *, ticker: str, form: str, key: str, filed_date: str
 
 def ingest_filing(conn, client, *, ticker: str, cik, accession: str, form: str,
                   primary_doc: Optional[str], now: str) -> dict:
-    """Fetch one filing, store its sections, and store its risk diff (§7.4 rules 5, 6).
+    """Fetch one filing, store its sections, and store its risk diff.
 
     8-K, 6-K and 40-F also store each ``EX-99`` exhibit. A new 10-K (1A), 10-Q (II-1A) or
     20-F (3D) stores ``<key>-added`` and ``<key>-removed`` against the previous ingested

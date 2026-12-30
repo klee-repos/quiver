@@ -3,8 +3,8 @@ desk tables (``lib/desk/store.py``).
 
 The guarantees the desk relies on:
 1. ``orders`` (PK ref_id UUID) is reserved when a proposal is built, BEFORE any broker
-   call. A crash mid-place is recoverable, and a retry reuses the same ref_id
-   (Robinhood dedups by it). Never mint a second ref_id for an order that might be sent.
+   call. A crash mid-place is recoverable, and a retry reuses the same ref_id. Never mint a
+   second ref_id for an order that might be sent.
 2. ``day_baseline.halted`` stops every execution for the day once the daily-loss check
    fires. A confirmed ``resume_trading`` proposal lifts it (``clear_halt``).
 3. ``Ledger.transaction()`` gives one connection with ``BEGIN IMMEDIATE``, so a tap claims
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS orders (
     broker_order_id TEXT,
     result_json     TEXT,
     finalized       INTEGER NOT NULL DEFAULT 0,
-    -- Phase 5 order-lifecycle columns (also back-filled on old dbs via _migrate).
+    -- Order lifecycle columns (_migrate adds them to old dbs).
     order_kind      TEXT DEFAULT 'entry',      -- entry | protective_stop | exit
     limit_price     REAL,
     stop_price      REAL,
@@ -63,11 +63,9 @@ CREATE TABLE IF NOT EXISTS orders (
     -- cancelled|broker_rejected|expired|requoted|skipped|outcome_unknown (older rows keep
     -- the retired values reserved|partial|unfilled|stop_placed|triggered).
     state           TEXT DEFAULT 'reserved',
-    -- The REAL fill, read back from the broker by broker_order_id. `result_json` is
-    -- assembled by the orchestrator at PLACE time, so it is inconsistent (15 distinct
-    -- key shapes over 159 orders) and wrong as a price: BOT 6a79ec24 stored 27.59
-    -- against an actual average_price of 27.9499. Python parses the broker answer here.
-    -- `fill_quantity` is the ONLY place a dollar-based market buy's share count exists.
+    -- The REAL fill, read from the broker by broker_order_id. `result_json` is written at
+    -- place time and is not a price source. `fill_quantity` is the ONLY place a
+    -- dollar-based market buy's share count exists.
     fill_avg_price  REAL,
     fill_quantity   REAL,
     fill_fees       REAL,
@@ -83,10 +81,8 @@ CREATE TABLE IF NOT EXISTS notifications (
     sent_at      TEXT NOT NULL,
     PRIMARY KEY (trade_date, kind, stage)
 );
--- Decision memory (ground of record for the scorecard). One row per analysis
--- decision; `outcomes` links 1:1 once the call is old enough to score. Columns
--- run_id / position_pct / next_review_hours / decision_price are filled by later
--- phases (multi-run, structured sizing, RH quotes) and are NULL until then.
+-- One row per analysis decision. `outcomes` links 1:1 once the call is old enough to
+-- score. run_id, position_pct, next_review_hours and decision_price can be NULL.
 CREATE TABLE IF NOT EXISTS decisions (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
     trade_date        TEXT NOT NULL,
@@ -130,7 +126,7 @@ CREATE TABLE IF NOT EXISTS outcomes (
     realized_pnl       REAL,                    -- position-level (broker basis); NULL in dry-run
     unrealized_pnl     REAL,
     scored_against     TEXT,                    -- 'directional' | 'both'
-    adherence          TEXT                     -- F7/P7: 'honored'|'stop_violated'|'target_hit'|'na'
+    adherence          TEXT                     -- 'honored'|'stop_violated'|'target_hit'|'na'
 );
 -- Append-only action event log (intraday multi-run). Feeds the cooldown,
 -- per-ticker action count, and on-change gate. `ticker_action` stays the
@@ -159,12 +155,8 @@ CREATE TABLE IF NOT EXISTS ticker_schedule (
     PRIMARY KEY (trade_date, ticker)
 );
 -- ===========================================================================
--- Strategy layer (the 15%/12mo macro book). strategy.yaml is the committed
--- SOURCE; `tick.py strategy-set` writes these tables; `construct`/`goal-track`
--- read them at runtime. These hold the book + goal + macro regime as state of
--- record — NO trading limits, NO broker. Brand-new tables auto-create via the
--- CREATE TABLE IF NOT EXISTS path (no _migrate_* helper needed — that's only
--- for new COLUMNS on existing tables).
+-- Strategy layer: the book, the goal and the macro regime. NO trading limits, NO broker.
+-- A new table needs no _migrate_* helper. A new column on an existing table does.
 -- ===========================================================================
 CREATE TABLE IF NOT EXISTS strategy_goal (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -281,10 +273,8 @@ CREATE TABLE IF NOT EXISTS strategy_change_log (
     proof_json  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_strategy_change_goal ON strategy_change_log(goal_id, changed_at);
--- The broker's OWN average cost per held name, snapshotted by the tick glue from
--- the STEP 2 positions payload. The ledger cannot DERIVE this: a naive average of
--- our buy fills ignores sells and drifts (SPCX by 7.7%). Recording the broker
--- figure keeps lib/memory on LEDGER data while still telling the brain the truth.
+-- The broker's OWN average cost per held name, from the positions payload. Do not
+-- derive it from buy fills: that ignores sells and drifts.
 CREATE TABLE IF NOT EXISTS position_basis (
     ticker           TEXT PRIMARY KEY,
     avg_buy_price    REAL NOT NULL,
@@ -316,8 +306,7 @@ class Ledger:
     @contextmanager
     def _conn(self):
         conn = sqlite3.connect(self.db_path, timeout=30)
-        # Wait up to 30s for a busy DB instead of erroring immediately, so two overlapping
-        # ticks (or the supervisor + a manual run) serialize cleanly rather than one crashing.
+        # Wait up to 30s on a busy DB so overlapping ticks serialize instead of crashing.
         conn.execute("PRAGMA busy_timeout=30000")
         conn.row_factory = sqlite3.Row
         try:
@@ -333,8 +322,8 @@ class Ledger:
     @contextmanager
     def transaction(self):
         """One connection inside ``BEGIN IMMEDIATE``. Commit on a clean exit, roll back
-        on an exception. The tap (plan §10.5) claims, moves the legs and queues the job
-        in one of these, so the three writes commit together or not at all."""
+        on an exception. The tap claims, moves the legs and queues the job in one of
+        these, so the three writes commit together or not at all."""
         conn = sqlite3.connect(self.db_path, timeout=30, isolation_level=None)
         conn.execute("PRAGMA busy_timeout=30000")
         conn.row_factory = sqlite3.Row
@@ -372,9 +361,7 @@ class Ledger:
 
     @staticmethod
     def _migrate_decisions(c) -> None:
-        """Back-fill the consistency-layer columns on a decisions table created
-        earlier. PRAGMA-diff + ADD COLUMN, same idempotent pattern as
-        _migrate_orders (fresh dbs get them from _SCHEMA)."""
+        """Add the consistency-layer columns to an older decisions table. Idempotent."""
         existing = {row[1] for row in c.execute("PRAGMA table_info(decisions)").fetchall()}
         additions = {
             "basis": "TEXT",
@@ -391,9 +378,8 @@ class Ledger:
 
     @staticmethod
     def _migrate_outcomes(c) -> None:
-        """Back-fill the plan-adherence column (F7/P7) on an outcomes table created earlier.
-        PRAGMA-diff + ADD COLUMN, idempotent (same pattern as _migrate_decisions); old rows
-        read NULL. Runs after _SCHEMA, so it covers fresh dbs too."""
+        """Add the plan-adherence column to an older outcomes table; old rows read NULL.
+        Idempotent. Runs after _SCHEMA."""
         existing = {row[1] for row in c.execute("PRAGMA table_info(outcomes)").fetchall()}
         if not existing:
             return
@@ -402,11 +388,8 @@ class Ledger:
 
     @staticmethod
     def _migrate_orders(c) -> None:
-        """Back-fill the lifecycle and desk-leg columns on an orders table created earlier.
-
-        SQLite has no 'ADD COLUMN IF NOT EXISTS', so we diff PRAGMA table_info and
-        add only what's missing. Idempotent and safe on a fresh db (CREATE already
-        made them) or an old one (this adds them)."""
+        """Add the lifecycle and desk-leg columns to an older orders table. Idempotent:
+        SQLite has no 'ADD COLUMN IF NOT EXISTS', so it diffs PRAGMA table_info."""
         existing = {row[1] for row in c.execute("PRAGMA table_info(orders)").fetchall()}
         additions = {
             "order_kind": "TEXT DEFAULT 'entry'",
@@ -419,8 +402,8 @@ class Ledger:
             "fill_fees": "REAL",
             "fill_state": "TEXT",
             "fill_captured_at": "TEXT",
-            # Desk legs (plan §6.1): the proposal that reserved the leg and the checks
-            # that gate its place call.
+            # Desk legs: the proposal that reserved the leg and the checks that gate its
+            # place call.
             "proposal_id": "INTEGER",
             "leg_seq": "INTEGER",
             "quote_at_proposal": "REAL",
@@ -432,7 +415,7 @@ class Ledger:
             "review_ok": "INTEGER NOT NULL DEFAULT 0",
             "review_json": "TEXT",
             "reviewed_at": "TEXT",
-            # 2026-11-09: an owner's limit or stop order may be good till cancelled.
+            # An owner's limit or stop order may be good till cancelled.
             "time_in_force": "TEXT",
         }
         for col, decl in additions.items():
@@ -441,22 +424,18 @@ class Ledger:
 
     @staticmethod
     def _migrate_target_portfolio(c) -> None:
-        """Add ``entry_price_max`` (NULL means no entry condition, plan §6.1)."""
+        """Add ``entry_price_max`` (NULL means no entry condition)."""
         existing = {row[1] for row in c.execute("PRAGMA table_info(target_portfolio)").fetchall()}
         if existing and "entry_price_max" not in existing:
             c.execute("ALTER TABLE target_portfolio ADD COLUMN entry_price_max REAL")
 
     @staticmethod
     def _migrate_notifications(c) -> None:
-        """Widen the notifications PK from (trade_date, kind) to
-        (trade_date, kind, stage) so distinct alert stages (e.g. a plan-error and a
-        prune-hiccup, both kind='error') get independent dedup rows instead of
-        clobbering one shared row.
+        """Widen the notifications PK to (trade_date, kind, stage) so distinct alert
+        stages get their own dedup rows.
 
-        SQLite can't ALTER a primary key in place, so an old (stage-less) table is
-        rebuilt: copy every existing row with stage='' (which is exactly the digest
-        grain). Idempotent — a no-op once the `stage` column exists (fresh dbs get the
-        new schema straight from _SCHEMA)."""
+        SQLite can't ALTER a primary key in place, so an old table is rebuilt with every
+        row copied at stage=''. Idempotent."""
         cols = {row[1] for row in c.execute("PRAGMA table_info(notifications)").fetchall()}
         if not cols or "stage" in cols:
             return
@@ -529,8 +508,8 @@ class Ledger:
     def get_baseline(self, trade_date: str) -> Optional[Baseline]:
         """Read-only baseline lookup (None if the day was never opened).
 
-        Unlike ``get_or_create_baseline`` this never writes — safe for the
-        read-only digest path, which must not mutate trading state.
+        Unlike ``get_or_create_baseline`` this never writes, so a read-only path can use it
+        without mutating trading state.
         """
         with self._conn() as c:
             row = c.execute(
@@ -559,11 +538,9 @@ class Ledger:
         """Persist one analysis decision; returns its id (the outcome FK).
 
         ``basis``/``plan_trigger``/``target_price``/``proof_json`` are the
-        consistency-layer fields (the declared strategy tag, the Python-verified
-        plan-execution trigger, the take-profit seed, and the auditable proof bundle).
-        ``conviction``/``uncertainty`` are the model's binding 0-100 sizing inputs (the
-        allocation engine reads them); ``data_quality`` is a JSON of per-decision data
-        flags. All optional — older callers and back-filled rows leave them NULL.
+        consistency-layer fields (strategy tag, Python-verified plan-execution trigger,
+        take-profit seed, proof bundle). ``conviction``/``uncertainty`` are the model's
+        0-100 inputs; ``data_quality`` is JSON data flags. All optional.
         """
         with self._conn() as c:
             cur = c.execute(
@@ -590,8 +567,7 @@ class Ledger:
     def pending_outcome_decisions(self, resolve_on_or_before_date: str) -> list:
         """Decisions with no outcome yet whose trade_date is old enough to score.
 
-        Date (not timestamp) comparison so it's robust across DST. The orchestrator
-        fetches quotes/positions for these and feeds them to ``reflect``.
+        Compares dates, not timestamps, so it is robust across DST.
         """
         with self._conn() as c:
             return [dict(r) for r in c.execute(
@@ -617,11 +593,8 @@ class Ledger:
             )
 
     # --- benchmark measurement (the `benchmark-backfill` seam) --------------------
-    # Deliberately NARROW, and deliberately NOT record_outcome: that one is INSERT OR
-    # REPLACE across all ten columns, so re-measuring the market leg through it would
-    # blank resolved_at/holding_days/scored_against/adherence/realized_pnl -- the very
-    # fields the scorecard grades on. These two touch only the two columns the
-    # measurement owns, and read back the two nothing else SELECTs.
+    # NOT record_outcome: that is INSERT OR REPLACE across all columns, so it would blank
+    # the fields the scorecard grades on. These two touch only the two measurement columns.
 
     def update_outcome_benchmark(self, decision_id: int, benchmark_return: Optional[float],
                                  alpha: Optional[float]) -> int:
@@ -661,10 +634,8 @@ class Ledger:
     def baseline_capture_times(self) -> dict:
         """{trade_date: captured_at} for the equity curve. Read-only; diagnostic path.
 
-        Separate from baseline_equity_series so that curve's shape is untouched.
-        Callers need the timestamp because the curve is NOT uniformly captured near
-        the open -- live rows include one stamped on a Saturday and one 5.3 hours
-        after the close, which a return series must exclude rather than average in.
+        The curve is not always captured near the open, so a return series must filter
+        on this timestamp.
         """
         with self._conn() as c:
             return {r["trade_date"]: r["captured_at"] for r in c.execute(
@@ -672,8 +643,8 @@ class Ledger:
             ).fetchall()}
 
     def baseline_equity_series(self) -> list:
-        """Daily baseline equity curve, date order. Used ONLY by the digest path
-        (account-equity drawdown) — never by the analysis/memory path."""
+        """Daily baseline equity curve, date order. Never read by the analysis/memory
+        path."""
         with self._conn() as c:
             return [dict(r) for r in c.execute(
                 "SELECT trade_date, baseline_equity FROM day_baseline ORDER BY trade_date ASC"
@@ -737,11 +708,8 @@ class Ledger:
             )
 
     # --- real fills, read back from the broker -------------------------------
-    # A fill is retired on the broker's STATE, never on a price. A partially_filled
-    # order carries a REAL partial average_price, so a price key retires the row
-    # mid-fill and freezes the share count. Live proof: BSOL order
-    # 6a75fa00-9d7d-40d3-84af-8620e0943cc2 has two executions summing 1.697570; a
-    # capture after the first stores 1.000000, which is 59% of the truth.
+    # Retire a fill on the broker's STATE, never on a price: a partially_filled order
+    # already carries an average_price, so a price key would freeze the count mid-fill.
     TERMINAL_FILL_STATES = ("filled", "cancelled", "rejected", "failed",
                             "voided", "not_found")
 
@@ -795,18 +763,14 @@ class Ledger:
 
     # --- strategy layer: goal, target book, goal tracking ----------------------
     # The goal and the target book of record. `desk-seed` writes them once from
-    # strategy.yaml; after that only a confirmed change proposal moves them.
+    # strategy.yaml; after that only the owner's changes and trades move them.
 
     def set_strategy_goal_with_holdings(self, *, goal: dict, holdings: list) -> int:
-        """ATOMIC strategy-set: supersede prior goals, insert the new active goal,
-        AND upsert all its target holdings in ONE transaction (a single commit).
+        """ATOMIC: supersede prior goals, insert the new active goal AND upsert all its
+        target holdings in ONE transaction.
 
-        This is the SAFE production path. The piecewise set_strategy_goal +
-        upsert_target_holding each commit separately, so a crash/kill between them
-        leaves an active goal with a PARTIAL or empty target book — and with
-        reconciliation on, `construct` would then flag every held name not in that
-        truncated book as an orphan and SELL the whole portfolio. Doing it in one
-        transaction means a partial write commits nothing and is never observable.
+        Use this, not set_strategy_goal + upsert_target_holding: those commit separately,
+        and a partial book reads as names to sell.
 
         `goal` carries the set_strategy_goal kwargs; `holdings` is a list of dicts
         with keys sleeve/ticker/target_weight/band/status/book/quotable/proxy_ticker.
@@ -899,10 +863,9 @@ class Ledger:
                  cumulative_return_pct, ahead_behind_pct, alpha_vs_benchmark_pct, active_book, regime),
             )
 
-    # --- external cash flows (deposits/withdrawals) — goal/digest path ONLY ------
-    # These let the goal-progress math deposit-adjust the return so external capital is
-    # not counted as investment gain. Append-only; read ONLY by lib.goal / the digest —
-    # NEVER by sizing, order placement, or the daily-loss halt.
+    # --- external cash flows (deposits/withdrawals) ------------------------------
+    # Append-only, so external capital is not counted as gain. Read by lib.goal and
+    # lib.factor_report; NEVER by sizing, order placement, or the daily-loss halt.
 
     def record_cash_flow(self, *, trade_date: str, amount: float, note: Optional[str],
                          created_at: str) -> None:
@@ -915,15 +878,9 @@ class Ledger:
 
     def record_cash_flow_if_absent(self, *, trade_date: str, amount: float,
                                    note: Optional[str], created_at: str) -> bool:
-        """Atomically append an AUTO-captured cash flow iff no auto row exists for that date.
-
-        The auto-capture path (``tick.py`` goal-track) can run concurrently — a scheduled tick
-        holding ``run_lock`` and a manual ``tick.py goal-track`` do not serialize — so a plain
-        read-then-INSERT is a TOCTOU that could double-insert the same jump. This does the guard
-        in ONE statement (``INSERT ... SELECT ... WHERE NOT EXISTS``), so SQLite's writer lock
-        enforces at-most-one ``auto:%`` row per ``trade_date`` (the auto-vs-auto race always lands
-        on the same jump date). Manual ``record_cash_flow`` rows are untouched. Returns True iff a
-        row was inserted.
+        """Atomically append an AUTO-captured cash flow iff no ``auto:%`` row exists for that
+        date. One statement, so a scheduled and a manual ``goal-track`` cannot double-insert.
+        Manual ``record_cash_flow`` rows are untouched. Returns True iff a row was inserted.
         """
         with self._conn() as c:
             cur = c.execute(
@@ -935,14 +892,14 @@ class Ledger:
             return cur.rowcount > 0
 
     def cash_flows(self) -> list:
-        """All recorded external cash flows, date-ASC. Read-only; goal/digest path only."""
+        """All recorded external cash flows, date-ASC. Read-only."""
         with self._conn() as c:
             return [dict(r) for r in c.execute(
                 "SELECT trade_date, amount, note FROM cash_flows ORDER BY trade_date ASC, id ASC"
             ).fetchall()]
 
     # --- strategy change log (append-only audit trail for strategic changes) ------
-    # Every applied change proposal writes rows here (trigger='owner_confirm').
+    # trigger: owner_confirm, owner_chat, owner_trade or strategy-set (desk-seed).
 
     def record_strategy_change(self, *, goal_id, changed_at, change_type, ticker=None,
                                from_value=None, to_value=None, trigger=None, reason=None,
@@ -968,7 +925,7 @@ class Ledger:
         weights: {ticker: target_weight} for the rows that change (the cash row included,
         so the book still sums to ~100). bands: an optional {ticker: band} map.
         changes: [{ticker, from_value, to_value, reason, proof_json}], one per name that
-        moved. ``set_weights`` passes ``trigger='owner_confirm'``.
+        moved.
         """
         bands = bands or {}
         with self._use(conn) as c:

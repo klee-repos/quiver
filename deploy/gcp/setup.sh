@@ -27,8 +27,7 @@ if ! swapon --show 2>/dev/null | grep -q .; then
 fi
 
 echo "[2/9] Node 24 (the claude CLI runtime)"
-# Idempotent: ensure Node 24 is present. The claude CLI installs from npm and runs on Node 24.
-# We do NOT gate on `command -v node` (that would keep an old Node 20 on an already-provisioned box).
+# Idempotent: Node 24 for the claude CLI. Don't gate on `command -v node`: it keeps an old Node.
 _ensure_node24() {
   if command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 24 ] 2>/dev/null; then return 0; fi
   curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
@@ -37,11 +36,9 @@ _ensure_node24() {
 _ensure_node24
 
 echo "[3/9] claude CLI"
-# Root-global install. This is only the FALLBACK on PATH — the service runs the
-# quiver-owned copy installed at [5/9] and pinned via CLAUDE_BIN. Both are kept
-# current by quiver-claude-update.timer, because a STALE fallback is invisible:
-# on 2026-08-13 the service silently ran /usr/bin/claude 2.1.177 while the
-# operator's shell ran a newer build, so updating by hand fixed nothing.
+# Root-global install: only the FALLBACK on PATH. The service runs the quiver-owned copy
+# installed at [5/9] and pinned via CLAUDE_BIN. quiver-claude-update.timer keeps BOTH current,
+# because a stale fallback is invisible.
 npm i -g @anthropic-ai/claude-code
 
 echo "[4/9] (no cloud CLI on the box — secrets read via the metadata token + Secret Manager REST)"
@@ -50,10 +47,8 @@ echo "[5/9] service user + venv (repo already cloned by the startup-script; publ
 id -u "$QUIVER_USER" >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin/nologin "$QUIVER_USER"
 mkdir -p "$QUIVER_HOME" /etc/quiver /var/log/quiver
 python3 -m venv "$QUIVER_HOME/.venv"
-# Install the FULL locked env (parity with the validated local venv), THEN the package itself.
-# `pip install -e .` alone resolves only pyproject `dependencies` and MISSES anything imported
-# but not declared there (e.g. pandas-market-calendars, which lib/market needs for preflight) —
-# that gap bricked preflight on the first box. The lock file is the source of truth for the env.
+# Install the FULL locked env, THEN the package. `pip install -e .` alone misses anything
+# imported but not declared in pyproject. The lock file is the source of truth for the env.
 "$QUIVER_HOME/.venv/bin/pip" install -q -r "$QUIVER_HOME/requirements.lock.txt"
 "$QUIVER_HOME/.venv/bin/pip" install -q -e "$QUIVER_HOME" --no-deps
 chown -R "$QUIVER_USER:$QUIVER_USER" "$QUIVER_HOME" /var/log/quiver
@@ -61,7 +56,7 @@ chown -R "$QUIVER_USER:$QUIVER_USER" "$QUIVER_HOME" /var/log/quiver
 # The SERVICE's own claude CLI, in a quiver-OWNED npm prefix (CLAUDE_BIN).
 # quiver-claude-update (root) keeps it current. The services run with
 # ProtectSystem=strict and DISABLE_AUTOUPDATER=1, so they never write it.
-# Keeping this under /opt also dodges ProtectHome=read-only, which blocks ~/.local.
+# It lives under /opt because ProtectHome=read-only blocks ~/.local.
 sudo -u "$QUIVER_USER" env HOME="$(getent passwd "$QUIVER_USER" | cut -d: -f6)" \
   npm_config_cache="$QUIVER_HOME/state/.npm-cache" \
   npm install -g --prefix "$QUIVER_HOME/npm-global" @anthropic-ai/claude-code@latest
@@ -70,10 +65,9 @@ echo "[6/9] secrets: Secret Manager -> /etc/quiver/quiver.env (instance SA via m
 _sm_token() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token" | jq -r .access_token; }
 # Required: capture into top-level vars FIRST so `set -e` aborts on a missing secret.
 fetch() {  # $1 = secret id (sans prefix); prints decoded value; non-zero on absent/error.
-  # RETRIES transient 403/429/5xx (Secret Manager IAM grants are eventually-consistent — a
-  # fresh secretAccessor binding can lag tens of seconds after terraform applies, and the box
-  # reads secrets the instant it boots). 404/400 (truly absent) fail FAST so fetch_opt on an
-  # optional/ungranted secret doesn't burn the retry budget.
+  # Retries 403/429/5xx: Secret Manager IAM grants can lag tens of seconds after terraform
+  # applies, and the box reads secrets as it boots. 404/400 fail at once, so fetch_opt on an
+  # absent secret doesn't burn the retry budget.
   local resp code data attempt=0
   while :; do
     resp=$(curl -s -w '\n%{http_code}' -H "Authorization: Bearer $(_sm_token)" \
@@ -92,7 +86,7 @@ fetch() {  # $1 = secret id (sans prefix); prints decoded value; non-zero on abs
 }
 fetch_opt() { fetch "$1" 2>/dev/null || echo ""; }
 
-# Required keys (plan §15.3). A missing or empty one stops the provision.
+# Required keys. A missing or empty one stops the provision.
 REQUIRED_KEYS="RH_ACCOUNT_NUMBER CLAUDE_CODE_OAUTH_TOKEN TELEGRAM_BOT_TOKEN TELEGRAM_ALLOWED_CHAT_IDS SEC_USER_AGENT"
 # Optional keys. An absent one is written empty.
 OPTIONAL_KEYS="ALPHA_VANTAGE_API_KEY TELEGRAM_ALERT_CHAT_IDS"
@@ -130,9 +124,8 @@ CLAUDE_CONFIG_DIR="$QUIVER_HOME/state/claude-config"   # for `claude mcp add` be
 # so a value here would move the desk units onto the Robinhood OAuth dir.
 {
   for _k in $REQUIRED_KEYS $OPTIONAL_KEYS; do printf '%s="%s"\n' "$_k" "${!_k}"; done
-  # PIN the binary. A bare "claude" resolves on systemd's PATH, never ~/.local/bin. That split
-  # the box in two on 2026-08-13: the service ran an old /usr/bin/claude while the operator
-  # updated and re-authed a different install. An absolute path removes the ambiguity.
+  # PIN the binary: a bare "claude" resolves on systemd's PATH, never ~/.local/bin, so the
+  # service could run a different install than the one you update and re-auth.
   printf 'CLAUDE_BIN="%s"\n' "$CLAUDE_BIN"
 } > /etc/quiver/quiver.env
 chmod 600 /etc/quiver/quiver.env
@@ -178,8 +171,8 @@ for u in $UNITS; do cp "$QUIVER_HOME/deploy/$u" "/etc/systemd/system/$u"; done
 install -m 0755 -o root -g root "$QUIVER_HOME/deploy/claude-update.sh" /usr/local/bin/quiver-claude-update
 touch /var/log/quiver/claude-update.log
 chown "$QUIVER_USER:$QUIVER_USER" /var/log/quiver/claude-update.log
-# Cap the journal. The default cap is 10% of the disk (~1.9G here). A full
-# root disk hangs a run with no alert (2026-09-24).
+# Cap the journal. The default cap is 10% of the disk, and a full root disk hangs a run with
+# no alert.
 mkdir -p /etc/systemd/journald.conf.d
 printf '[Journal]\nSystemMaxUse=300M\n' >/etc/systemd/journald.conf.d/quiver.conf
 systemctl restart systemd-journald

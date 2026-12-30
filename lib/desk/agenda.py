@@ -122,7 +122,7 @@ def finish_job(conn, job_id: int, *, kind: str, priority: int, title: str, now: 
                      "close_reason='nothing to report' WHERE id=?",
                      (str(title)[:TITLE_MAX], ticker, event_id, now, it["id"]))
         return it["id"]
-    # A draft that promise_read marked keeps its mark: a new draft holds FYI, so min() keeps the rule's value.
+    # promise_read marks a draft NOW; a new draft is FYI, so min() keeps the mark.
     prio = min(int(priority), int(it["priority"]))
     # created_at becomes the time the item is ready: the agenda brings items up in that order.
     conn.execute("UPDATE agenda SET kind=?, priority=?, status='waiting', title=?, ticker=?, event_id=?, body=?, "

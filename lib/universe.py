@@ -19,23 +19,13 @@ _CASH_SLEEVE = "Cash"
 def tradable_universe(rows, cash_sleeve_ticker: str = "SGOV") -> List[str]:
     """The engine tickers eligible for analysis from a book's holding rows.
 
-    This is the day's analysis universe — what used to be the hand-maintained
-    ``watchlist``, now DERIVED from the active portfolio book so the two can never
-    drift apart. ``rows`` is an iterable of mappings (ledger ``target_portfolio``
-    rows OR strategy.yaml holdings normalized to the same shape), each with
-    ``ticker`` and optional ``sleeve`` / ``quotable`` / ``status``.
+    ``rows`` is an iterable of mappings (ledger ``target_portfolio`` rows or strategy.yaml
+    holdings in the same shape), each with ``ticker`` and optional ``sleeve`` / ``quotable``
+    / ``status``. Excluded: the cash sleeve (``sleeve == "Cash"`` or
+    ``ticker == cash_sleeve_ticker``), non-quotable names, and anything not ``active``.
 
-    Excludes, in line with how ``construct`` builds the executable book:
-      * the cash sleeve (``sleeve == "Cash"`` or ``ticker == cash_sleeve_ticker``)
-        — the residual ballast is held as buying power, never analyzed/traded;
-      * non-quotable names (``quotable`` False) — the equities MCP can't price
-        them (spot crypto), so a signal could never become an order;
-      * anything not ``active`` — ``exiting``/``removed`` holdings are wound down
-        deterministically by the rebalance pass, not by an analyze signal.
-
-    Returns uppercased tickers, deduped, original order preserved. An empty result
-    (no book, or a book of only cash/unquotable names) is the fail-safe signal to
-    the caller that there is nothing to analyze — no universe, no trades.
+    Returns uppercased tickers, deduped, original order preserved. An empty result means
+    nothing to analyze: no universe, no trades.
     """
     cash = str(cash_sleeve_ticker or "SGOV").strip().upper()
     out: List[str] = []
@@ -66,8 +56,7 @@ def validate_book(rows: List[dict], tolerance: float = _WEIGHT_SUM_TOLERANCE) ->
                 for r in rows if r.get("status") != "removed")
     if abs(total - 100.0) > tolerance:
         return (False, f"weights sum to {total:.2f}, expected ~100")
-    # No negative weights anywhere (incl. cash) — an over-funded ADD that drove the cash
-    # sleeve below zero must be rejected, never committed.
+    # No negative weights anywhere (incl. cash): an over-funded ADD must never be committed.
     for r in rows:
         if r.get("status") == "removed":
             continue

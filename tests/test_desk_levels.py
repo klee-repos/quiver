@@ -1,9 +1,7 @@
-"""Price levels: fire, re-arm, and the quote source (plan §9.1 step 6, §10.3 set_thesis).
+"""Price levels: fire, re-arm, and the quote source.
 
-Each case is a ``case_*`` function in ``CASES``. The fire and re-arm cases arm a level with
-``levels.upsert_level`` and run ``levels.check_levels``. The source case uses the real seed,
-the real ``snapshot-commit`` and a confirmed ``set_thesis`` change (``build_change`` then a
-Confirm tap through ``approvals.handle_tap``).
+Each case is a ``case_*`` function in ``CASES``. The source case uses the real seed,
+``snapshot-commit`` and a confirmed ``set_thesis`` change.
 Run: .venv/bin/python tests/test_desk_levels.py
 """
 
@@ -190,7 +188,7 @@ def case_source():
             r.eq("source 61 min: ANET trim_above reads yfinance", level_row(led, "ANET", "trim_above")["last_quote"],
                  149.0)
             r.eq("source 61 min: one CEG event", len(out["events"]), 1)
-            # Exactly 60 minutes old is not "younger than 60 minutes" (§9.1 step 6).
+            # Exactly 60 minutes old is not "younger than 60 minutes".
             t60 = t0 + timedelta(minutes=60)
             with led.connect() as conn:
                 levels.upsert_level(conn, "SGOV", "trim_above", 1000.0, store.iso(at), armed=1)

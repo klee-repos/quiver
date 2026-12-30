@@ -1,8 +1,8 @@
-"""yfinance news: headline rows with a URL for the desk news sweep (plan §7.8).
+"""yfinance news: headline rows with a URL for the desk news sweep.
 
 ``fetch_news_items`` returns one dict per headline and raises on a yfinance error, so a
 caller can tell "no news" from "the fetch failed". ``yf.Search(t).news`` is the first
-source: on 2026-10-28 ``yf.Ticker(t).get_news()`` returned an empty list for every ticker.
+source: ``yf.Ticker(t).get_news()`` can return an empty list.
 """
 
 from typing import Optional
@@ -16,7 +16,6 @@ from .stockstats_utils import yf_retry
 
 def _extract_article_data(article: dict) -> dict:
     """Extract article data from yfinance news format (handles nested 'content' structure)."""
-    # Handle nested content structure
     if "content" in article:
         content = article["content"]
         title = content.get("title", "No title")
@@ -24,11 +23,9 @@ def _extract_article_data(article: dict) -> dict:
         provider = content.get("provider", {})
         publisher = provider.get("displayName", "Unknown")
 
-        # Get URL from canonicalUrl or clickThroughUrl
         url_obj = content.get("canonicalUrl") or content.get("clickThroughUrl") or {}
         link = url_obj.get("url", "")
 
-        # Get publish date
         pub_date_str = content.get("pubDate", "")
         pub_date = None
         if pub_date_str:
@@ -45,10 +42,8 @@ def _extract_article_data(article: dict) -> dict:
             "pub_date": pub_date,
         }
     else:
-        # Flat structure — this is what ``yf.Search(...).news`` actually returns (keys:
-        # title/publisher/link/providerPublishTime/...). Its timestamp is a Unix epoch int,
-        # NOT the ISO ``pubDate`` the nested shape carries. This used to hardcode
-        # ``pub_date: None``, which silently disabled every date filter downstream.
+        # Flat structure: what ``yf.Search(...).news`` returns. Its timestamp is a Unix epoch
+        # int, NOT the ISO ``pubDate`` of the nested shape.
         pub_date = None
         ts = article.get("providerPublishTime")
         if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0:

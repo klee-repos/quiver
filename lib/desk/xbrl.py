@@ -1,4 +1,4 @@
-"""Reported numbers from SEC companyfacts: ingest, concept synonyms, quarters, TTM (plan §7.5).
+"""Reported numbers from SEC companyfacts: ingest, concept synonyms, quarters, TTM.
 
 ``upsert_companyfacts`` stores every ``us-gaap``, ``ifrs-full`` and ``dei`` fact in
 ``xbrl_facts``. The row key is the table's primary key, so a second upsert adds no row.
@@ -12,12 +12,12 @@ The read functions turn the stored facts into metrics:
 * Quarters: a duration fact of 80 to 100 days is a quarter. For a flow concept (revenue,
   gross profit, operating income, net income, OCF, capex, SBC), the code also derives a
   quarter as YTD(n) minus YTD(n-1) of the same fiscal year, and Q4 as FY minus Q3 YTD.
-  It never subtracts EPS or share counts (G20).
+  It never subtracts EPS or share counts.
 * TTM: the sum of the last four consecutive quarters, else the last fiscal year.
 * Balance sheet: values from the latest balance-sheet date. A debt component with no fact
-  on that date counts as 0 (G21).
+  on that date counts as 0.
 * Units: money metrics use ``USD`` facts only. A metric with facts in another currency only
-  has no value and the reason ``non_usd`` (G22).
+  has no value and the reason ``non_usd``.
 
 This module is on the research side of the decision wall: it reads facts, never limits.
 """
@@ -38,7 +38,7 @@ def _g(name: str) -> tuple:
     return ("us-gaap", name)
 
 
-# metric -> ordered (taxonomy, concept) synonyms (§7.5 rule 3).
+# metric -> ordered (taxonomy, concept) synonyms.
 CONCEPTS = {
     "revenue": [_g("RevenueFromContractWithCustomerExcludingAssessedTax"), _g("Revenues"),
                 _g("SalesRevenueNet"), _g("RevenueFromContractWithCustomerIncludingAssessedTax"),
@@ -58,7 +58,7 @@ CONCEPTS = {
     "diluted_shares": [_g("WeightedAverageNumberOfDilutedSharesOutstanding")],
     "diluted_eps": [_g("EarningsPerShareDiluted")],
 }
-# The debt components (§7.5 rule 3). Each one is a balance-sheet value on one date.
+# The debt components. Each one is a balance-sheet value on one date.
 DEBT_PRIMARY = [_g("LongTermDebt"), _g("ShortTermBorrowings"), _g("CommercialPaper")]
 DEBT_FALLBACK = [_g("LongTermDebtNoncurrent"), _g("LongTermDebtCurrent"), _g("ShortTermBorrowings"),
                  _g("CommercialPaper")]
@@ -68,8 +68,7 @@ BALANCE = ("cash", "st_investments")
 # fcf is OCF minus capex, per period. It is not a concept.
 DERIVED = {"fcf": ("ocf", "capex")}
 # Proxy forms carry the pay-versus-performance table. Its facts can be in millions under a
-# "USD" unit (ANET DEF 14A 0001193125-26-158942 tags FY2025 net income as 3511), so the
-# metric reads skip them. The upsert still stores them.
+# "USD" unit, so the metric reads skip them. The upsert still stores them.
 SKIP_FORM_PREFIXES = ("DEF", "PRE")
 FINANCIAL_KEYS = ("revenue", "gross_profit", "operating_income", "net_income", "ocf", "capex", "fcf",
                   "diluted_shares")

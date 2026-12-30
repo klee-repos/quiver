@@ -16,9 +16,8 @@ LIVE=0
 [ "${1:-}" = "--live" ] && LIVE=1
 [ "${QUIVER_LIVE_E2E:-}" = "1" ] && LIVE=1
 
-# name|file pairs (plan §18.8). tracked-refs runs FIRST: it is the cheapest, and it catches a
-# tracked file that names a file git does not carry, which every other suite passes because
-# the file is on your disk.
+# name|file pairs. tracked-refs runs first: it is the cheapest, and only it catches a tracked
+# file that names a file git does not carry.
 SUITES=(
   "tracked-refs|tests/check_tracked_refs.py"   "guard-tracked-refs|tests/test_tracked_refs.py"
   "unit|tests/test_units.py"                   "backup|tests/test_backup.py"

@@ -1,10 +1,6 @@
-"""The agenda: ``lib/desk/agenda.py`` (plan §4.8).
+"""The agenda queue rules of ``lib/desk/agenda.py``.
 
-Background work waits on the agenda, and the bridge brings up one item at a time. This
-suite holds the rules of the queue itself: the order, one open item, the job draft, the
-priority rule, the refresh after a card ends, defer, hold, the fyi items, the desk's view,
-and the plain text the bridge sends when a desk turn fails. The bridge side is in
-``tests/test_chat_bridge.py`` (the agenda cases).
+The bridge side is in ``tests/test_chat_bridge.py`` (the agenda cases).
 
 Run: .venv/bin/python tests/test_desk_agenda.py
 """
@@ -28,7 +24,7 @@ T2 = "2026-08-05T18:00:00Z"
 
 
 def prop(c, *, kind="change", state="pending", tg=None, ticker="ANET", expires="2026-08-05T20:00:00Z") -> int:
-    """One proposals row with the fields agenda reads. (No card is built: agenda reads SQL only.)"""
+    """One proposals row with the fields agenda reads. No card is built."""
     payload = {"kind": kind, "change": {"kind": "set_thesis", "ticker": ticker}} if kind == "change" else {"kind": "trade"}
     cur = c.execute("INSERT INTO proposals (kind, origin, payload_json, payload_sha256, rationale, evidence_json, "
                     "created_by, created_at, expires_at, state, nonce, tg_chat_id, tg_message_id) VALUES "
@@ -127,8 +123,7 @@ def case_priority():
             r.eq("priority: a pending change card -> next", jp(c, proposal_ids=[change]), agenda.NEXT)
             r.eq("priority: an ended card counts for nothing -> fyi", jp(c, proposal_ids=[gone]), agenda.FYI)
             r.eq("priority: no card, intact -> fyi", jp(c, proposal_ids=[], verdict="intact", ticker="ANET"), agenda.FYI)
-            # 2026-11-03: the ANET results read (strengthened) was fyi, so it never came up, and the
-            # owner asked "And?" the next morning. A holding's stronger thesis and its results come up.
+            # A holding's stronger thesis and its results come up.
             r.eq("priority: strengthened on a holding -> next", jp(c, proposal_ids=[], verdict="strengthened",
                                                                 ticker="ANET"), agenda.NEXT)
             r.eq("priority: strengthened on a name we do not hold -> fyi",
@@ -156,8 +151,7 @@ def case_priority():
 
 
 def case_promise_read():
-    """The desk's promise "I'll send the read when it lands" (2026-11-03 ANET): promise_read marks the
-    drafts of the name's queued and running jobs now, and finish_job keeps the mark."""
+    """promise_read marks the drafts of the name's queued and running jobs; finish_job keeps the mark."""
     with temp_root() as root:
         with root.led().connect() as c:
             def event(ticker):
@@ -274,7 +268,7 @@ def case_view_and_text():
 
 
 def case_review_fixes():
-    """The gate fixes of 2026-10-29: no silent drop, recovery of an unseen open item, set aside."""
+    """No silent drop, recovery of an unseen open item, and set aside."""
     with temp_root() as root:
         with root.led().connect() as c:
             p_rep, p_drift = prop(c, kind="trade"), prop(c, kind="trade")
@@ -311,8 +305,7 @@ def case_review_fixes():
 
 
 def case_line_never_stops():
-    """The line moves when the owner is away (2026-12-11): an open item ends OPEN_NO_CARD_H
-    hours after it came up; its cards stay. A waiting brief drops when a newer brief exists."""
+    """An open item ends after OPEN_NO_CARD_H hours and keeps its cards; a newer brief drops a waiting one."""
     h = agenda.OPEN_NO_CARD_H
     with temp_root() as root:
         with root.led().connect() as c:

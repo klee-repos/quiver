@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Offline spec for the path confinement of the desk guard (``lib/desk/guard.py``).
+"""Path confinement of the desk guard (``lib/desk/guard.py``). No network, no LLM.
 
-Plain asserts through ``Results``. No network, no LLM. The desk agent and the analyst run with
-``bypassPermissions``, so ``guard.evaluate`` is the real gate (plan §5.2). This file proves two
-rules. A ``Read``, ``Grep`` or ``Glob`` resolves inside ``lib/``, ``deploy/``, ``docs/``,
-``prompts/``, ``tests/`` or one of the five root files, else the guard denies it. A secret path
-is denied even inside an allowed directory. The role and tool rules are in
-``tests/test_desk_agent_hook.py``.
+The desk agent and the analyst run with ``bypassPermissions``, so ``guard.evaluate`` is the real
+gate. ``Read``, ``Grep`` and ``Glob`` must resolve inside ``lib/``, ``deploy/``, ``docs/``,
+``prompts/``, ``tests/`` or one of the five root files; a secret path is denied even there.
+The role and tool rules are in ``tests/test_desk_agent_hook.py``.
 """
 
 from __future__ import annotations
@@ -25,7 +23,7 @@ from desk_fakes import Results  # noqa: E402
 from lib.desk import guard as g  # noqa: E402
 
 ROOT = str(_REPO)
-# The four built-ins of §5.2 plus one desk tool. A path check runs only for a tool on the list.
+# The four built-ins plus one desk tool. A path check runs only for a tool on the list.
 ALLOWED = frozenset({"Read", "Grep", "Glob", "WebSearch", "mcp__desk__say"})
 
 r = Results("desk-guard")
@@ -59,8 +57,7 @@ allow("Glob on lib/ with a relative pattern", "Glob", {"pattern": "**/*.py", "pa
 allow("WebSearch on the list", "WebSearch", {"query": "Arista 10-K"})
 
 # --- a path outside the allowed set is denied ----------------------------------------
-# These were allowed by the old chat guard (any repo path). The plan confines reads to the
-# five directories and the five root files (§5.2).
+# Reads are confined to the five directories and the five root files.
 deny("Read strategy.yaml (a root file not on the list)", "Read", {"file_path": "strategy.yaml"})
 deny("Read logs/tick.log", "Read", {"file_path": "logs/tick.log"})
 deny("Read logs/reasoning/x.log", "Read", {"file_path": "logs/reasoning/x.log"})

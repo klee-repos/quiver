@@ -1,4 +1,4 @@
-"""Findings: a claim plus an exact quote from a stored document (plan §6.3).
+"""Findings: a claim plus an exact quote from a stored document.
 
 ``record_finding`` normalizes the quote and the document text in the same way: Unicode NFKC,
 curly quotes to straight quotes, dashes to ``-``, every whitespace run to one space. The

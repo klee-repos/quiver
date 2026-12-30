@@ -1,19 +1,13 @@
 """Bounded local retention for bulky run artifacts, with a pluggable archiver.
 
-Housekeeping/observability only — like ``lib/notify``, everything here is
-BEST-EFFORT and must NEVER raise into a trading tick. The decision/outcome state
-of record lives in the SQLite ledger; the files swept here (LLM reasoning
-transcripts, per-ticker analysis dumps, framework results/cache) are
-reconstructable audit logs, safe to age out.
+BEST-EFFORT housekeeping: nothing here may raise into a run. The state of record lives in
+the SQLite ledger; the files swept here are reconstructable logs, safe to age out.
 
-The ``Archiver`` interface is the seam for offloading to object storage (e.g.
-S3) before deletion once the local tree grows. The S3 backend is intentionally
-NOT implemented yet (interface only): ``storage.archive.enabled`` defaults to
-``false``, and ``get_archiver`` degrades safely to local-only pruning (with a
-logged warning) if archival is switched on before a backend exists.
+``Archiver`` is the seam for object storage. No backend exists yet:
+``storage.archive.enabled`` defaults to false, and ``get_archiver`` degrades to local-only
+pruning with a warning.
 
-The retention DECISION is a pure function (``select_for_prune``) so it is
-unit-tested with no filesystem; ``prune_dir`` is the best-effort I/O wrapper.
+``select_for_prune`` is the pure retention decision; ``prune_dir`` is the I/O wrapper.
 """
 
 from __future__ import annotations
@@ -60,12 +54,9 @@ class LocalArchiver(Archiver):
 
 
 class S3Archiver(Archiver):
-    """Deferred — interface placeholder only (see plan NOT-in-scope).
-
-    Intentionally not implemented. Constructing it raises so a premature
-    ``archive.enabled: true`` is caught by ``get_archiver`` and degraded to
-    local-only retention rather than silently doing nothing.
-    """
+    """Interface placeholder, not implemented. Constructing it raises, so a premature
+    ``archive.enabled: true`` is caught by ``get_archiver`` and degraded to local-only
+    retention rather than silently doing nothing."""
 
     def __init__(self, bucket: str, prefix: str = ""):
         raise NotImplementedError(

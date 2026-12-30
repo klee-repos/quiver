@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The worker: the analyst jobs and the news classifier (plan §9.2).
+"""The worker: the analyst jobs and the news classifier.
 
 ``quiver-worker.path`` starts this unit while ``state/triggers/worker`` exists. The runner
 deletes the trigger, puts jobs left in ``running`` back to ``queued``, takes the ``worker``
@@ -8,8 +8,8 @@ first), then ``deep_dive``, then ``reflect``, one at a time. It checks the queue
 it exits, so a job queued during the drain runs too.
 
 A job that fails runs once more; the second failure marks it ``failed``. An
-``analyze_event`` job must end with ``record_verdict``, which also writes the job's forecast
-(plan §6.5). A ``deep_dive`` job writes its forecast with ``record_forecast``. A ``reflect``
+``analyze_event`` job must end with ``record_verdict``, which also writes the job's forecast.
+A ``deep_dive`` job writes its forecast with ``record_forecast``. A ``reflect``
 job reads the graded forecasts and changes the lessons. The analyst has no broker access
 (the unit hides the Robinhood config) and no shell: its tools are the A set of
 ``lib/desk/tools.py``.
@@ -146,7 +146,7 @@ class Worker:
         return res
 
     def event_prompt(self, job_state, event: dict, also=()) -> str:
-        """The analyze_event prompt (§9.2): the event, the dossier, the new documents, the
+        """The analyze_event prompt: the event, the dossier, the new documents, the
         last three verdicts for the name, and its open proposals. ``also`` holds the other
         news events of the same group (events.queue_analysis); their articles join the
         new documents."""
@@ -196,7 +196,7 @@ class Worker:
 
     @staticmethod
     def learning_context(conn, ticker: str, *, source: str, event_type=None) -> dict:
-        """The learning blocks of an analyst job (plan §6.5): the forecast to state, the
+        """The learning blocks of an analyst job: the forecast to state, the
         owner's rules, the lessons for this name, and the graded record."""
         h = learning.horizon_for(source, event_type)
         cal = learning.calibration(conn)
@@ -338,7 +338,7 @@ class Worker:
                     body_if_empty = f"I finished the {ticker} deep-dive, but I wrote no report. Ask me to run it again."
             kind = "report"
             if error:
-                # A failure always comes up: before the agenda the owner heard of each one.
+                # A failure always comes up.
                 kind, prio = "failure", min(prio, agenda.NEXT)
                 title = f"I could not {what}."
                 note = f"I could not {what} (error: {str(error)[:200]}). I stopped trying."

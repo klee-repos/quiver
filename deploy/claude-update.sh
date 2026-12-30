@@ -4,7 +4,7 @@
 # The box has two installs. Both must stay on the same version, because a
 # stale one is invisible until a tick runs the wrong binary:
 #   1. /opt/quiver/npm-global/bin/claude  - the SERVICE binary (CLAUDE_BIN)
-#   2. /usr/bin/claude                    - the legacy root npm global
+#   2. /usr/bin/claude                    - the root npm global (the fallback)
 #
 # An update to the SERVICE binary is gated: the new build must authenticate
 # before it is kept. A version failure rolls back. An auth failure does NOT
@@ -29,13 +29,10 @@ log() { echo "$(date -Is) $*" >>"$LOG"; }
 as_quiver() { sudo -u quiver env HOME=/home/quiver CLAUDE_CONFIG_DIR="$CFG" \
                 npm_config_cache="$CACHE" "$@"; }
 
-# The gate must use the login the service uses. The service reads a subscription
-# token from quiver.env. A gate without it tests the stored login instead. An
-# expired stored login then reads as an auth problem and hides a broken build.
-# sudo drops the caller's environment, so --preserve-env names the token. The
-# token is never put on a command line.
-# setup.sh writes each value as KEY="value". Remove the quotes: the gate must
-# send the bare token.
+# The gate must use the service's login (the token in quiver.env). Without it the gate tests the
+# stored login, and an expired one reads as an auth problem that hides a broken build.
+# sudo drops the environment, so --preserve-env names the token. Never put it on a command line.
+# setup.sh writes KEY="value": strip the quotes so the gate sends the bare token.
 TOKEN=$(sed -n 's/^CLAUDE_CODE_OAUTH_TOKEN=//p' "$ENVF" 2>/dev/null | tail -n 1 \
           | sed -e 's/^"\(.*\)"$/\1/')
 as_quiver_auth() {
@@ -49,10 +46,8 @@ as_quiver_auth() {
 
 ver() { "$1" --version 2>/dev/null | awk '{print $1}'; }
 
-# Clear both npm caches on EVERY exit, including the rollback exits below.
-# npm never evicts old tarballs, so each release adds ~200M across the two
-# caches. On 2026-09-24 they filled the 19G root disk and a tick hung with
-# no alert. The installs do not read the cache again after they finish.
+# Clear both npm caches on EVERY exit, rollbacks included. npm never evicts old tarballs, and a
+# full root disk hangs a tick with no alert.
 clean_caches() {
   as_quiver npm cache clean --force >>"$LOG" 2>&1 || log "service npm cache clean FAILED"
   npm cache clean --force >>"$LOG" 2>&1 || log "root npm cache clean FAILED"

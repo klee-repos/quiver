@@ -1,20 +1,11 @@
 #!/usr/bin/env python3
-"""End-to-end coverage of the PAGER: when, and to which chat, an alert goes to Telegram.
+"""End-to-end pager tests: when, and to which chat, an alert goes to Telegram. Offline.
 
-Drives the real code offline (no network, no ``claude``, no MCP):
-
-  * ``deploy/runner/runner_common._maybe_alert``: the one pager that the monitor, the worker,
-    the broker runner and the chat bridge share (plan §14.3 ``runner_common`` row). It dedups
-    on the ledger ``(date, kind, stage)`` row, takes an injectable transport, never raises,
-    and handles an unconfigured pager (no token, no chat).
-  * the critical pages (halt, auth_error) and the per-stage error pages.
-  * two senders in process (``run_broker.Broker.page`` and ``run_monitor.Monitor.page``, and a
-    later run of either) agree on the hash, so one event pages once per day per stage.
-  * the ledger stage-keyed dedup + the (date, kind) -> (date, kind, stage) migration.
-  * the import graph: no research module of plan §14.10 ``_RESEARCH`` loads ``lib.telegram``.
-
-Every sender here runs with ``QUIVER_TELEGRAM_DISABLE=1`` or an injected ``send``, so nothing
-reaches Telegram. Run: .venv/bin/python tests/test_e2e_alerts.py
+Covers ``runner_common._maybe_alert`` (the shared pager), the critical and per-stage pages, one
+page per day per stage across senders, the ledger stage-keyed dedup and its migration, and that
+no research module loads ``lib.telegram``. Every sender runs with ``QUIVER_TELEGRAM_DISABLE=1``
+or an injected ``send``, so nothing reaches Telegram.
+Run: .venv/bin/python tests/test_e2e_alerts.py
 """
 
 import contextlib
@@ -94,7 +85,7 @@ def _events(evs):
     return [e.get("event") for e in evs]
 
 
-# ---- C. critical pages: halt and auth_error, gated on notify.on_error ----------------
+# ---- critical pages: halt and auth_error, gated on notify.on_error -------------------
 with _pager() as root:
     led = root.led()
     tx = _Recorder()
@@ -138,7 +129,7 @@ with _pager() as root:
     r.ok("[C] a config that does not load does NOT silence the pager (on_error defaults on)",
          len(tx.calls) == 1, tx.calls)
 
-# ---- D. hard errors page per (kind, stage), independently -------------------------------
+# ---- hard errors page per (kind, stage), independently -------------------------------
 with _pager() as root:
     led = root.led()
     tx = _Recorder()
@@ -163,10 +154,9 @@ with _pager() as root:
                "news", "transcripts", "brief"):
         r.eq(f"[D] stage {st} is a warning", notify.severity_of({"kind": "error", "stage": st}), "warning")
 
-# ---- F. two senders in process agree on the hash: one event pages once ------------------
-# The broker runner pages auth_error at a Robinhood 401. A later broker run (a new process)
-# meets the same 401 with other text. Both go through runner_common with the PRODUCTION
-# default transport (lib.telegram.send_message, offline under QUIVER_TELEGRAM_DISABLE=1).
+# ---- two senders in process agree on the hash: one event pages once ------------------
+# Two broker runs meet the same 401 with other text, through the production default
+# transport (offline under QUIVER_TELEGRAM_DISABLE=1).
 import run_broker  # noqa: E402
 import run_monitor  # noqa: E402
 
@@ -223,7 +213,7 @@ try:
 finally:
     clk.unpin()
 
-# ---- G. runner_common._maybe_alert (the shared pager) -------------------------------------
+# ---- runner_common._maybe_alert (the shared pager) -----------------------------------
 with _pager() as root:
     led = root.led()
     tx = _Recorder()
@@ -294,7 +284,7 @@ with _pager() as root:
     r.ok("[G] the tick log drops alert_detail and kind",
          all("alert_detail" not in x and "kind" not in x for x in lines), lines)
 
-# ---- H. ledger: stage isolation + (date, kind) -> (date, kind, stage) migration ---------
+# ---- ledger: stage isolation + (date, kind) -> (date, kind, stage) migration ---------
 with tempfile.TemporaryDirectory() as td:
     led_h = Ledger(Path(td) / "h.db")
     led_h.mark_notified(DAY, "error", "h_mon", "p", NOW, stage="monitor")
@@ -306,9 +296,8 @@ with tempfile.TemporaryDirectory() as td:
     led_h.mark_notified(DAY, "error", "h_mon2", "p", NOW, stage="monitor")
     r.eq("[H] a second mark on the same key replaces the hash",
          led_h.last_notified_hash(DAY, "error", "monitor"), "h_mon2")
-    # The close brief keeps its own row (kind 'brief', stage 'brief', plan §14.9). An error
-    # page of the brief step is kind 'error', stage 'brief': a separate row, so neither one
-    # blocks the other.
+    # The close brief (kind 'brief') and an error page of the brief step (kind 'error') keep
+    # separate rows, so neither blocks the other.
     from lib.desk import brief as _brief
     _brief.mark_sent(led_h, DAY, "900000111", NOW)
     r.ok("[H] the brief row is kind 'brief', stage 'brief'",
@@ -337,7 +326,7 @@ with tempfile.TemporaryDirectory() as td:
     r.ok("[H] the migration keeps the old row at stage=''",
          migrated.last_notified_hash("2026-06-14", "digest", "") == "oldhash")
 
-# ---- J. import graph: no research module loads lib.telegram ------------------------------
+# ---- import graph: no research module loads lib.telegram ------------------------------
 _RESEARCH = ("edgar", "sections", "xbrl", "valuation", "transcripts", "news", "etf", "documents",
              "findings", "events", "levels")
 for m in _RESEARCH:

@@ -1,4 +1,4 @@
-"""test_desk_xbrl: companyfacts ingest and the §7.5 metric rules on the real fixtures.
+"""test_desk_xbrl: companyfacts ingest and the metric rules on the real fixtures.
 
 Fixtures: ``cf_anet`` (ANET companyfacts), ``sub_anet`` (for the filings row), ``cf_tsm``
 (IFRS, TWD and USD), ``cf_spcx`` (no dei facts). A test drops entries of a fixture; it
@@ -162,7 +162,7 @@ with led.connect() as c:
     r.ok("q4_synonym: Q4-2025 capex = 119.5 - 82.5 = 37.0M", near(capex["2025-12-31"]["value"], 37.0 * M),
          capex["2025-12-31"])
 
-    # non_additive (G20)
+    # non_additive
     eps_ends = {q["end"] for q in xbrl.quarters(c, CIK, "diluted_eps")}
     dil_ends = {q["end"] for q in xbrl.quarters(c, CIK, "diluted_shares")}
     r.ok("non_additive: Q4-2025 diluted_eps stays null", "2025-12-31" not in eps_ends)
@@ -188,7 +188,7 @@ with led.connect() as c:
     r.ok("latest: Q3-2024 capex uses the later filed facts (19.6 - 12.6 = 7.0M, not 7.025M)",
          near(capex["2024-09-30"]["value"], 7.0 * M), capex["2024-09-30"])
 
-    # balance (G21)
+    # balance
     bal = xbrl.balance(c, CIK)
     so = xbrl.shares_outstanding(c, CIK)
     ltd = json_facts(CF, "LongTermDebtNoncurrent")
@@ -235,7 +235,7 @@ with led.connect() as c:
          t_rev["basis"] == "quarters" and near(t_rev["value"], 10540.8 * M), t_rev)
 root.__exit__(None, None, None)
 
-# --- others (G22, SPCX) ------------------------------------------------------------
+# --- others (SPCX) ------------------------------------------------------------------
 TSM = fx("cf_tsm")
 root, led = loaded(TSM)
 with led.connect() as c:

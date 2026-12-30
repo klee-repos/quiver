@@ -1,11 +1,8 @@
-"""News (plan §7.8, §5.4 ``log_news_event``): ingest, the classify batch, the reply parser,
-retries, news events, and the desk tool.
+"""News: ingest, the classify batch, the reply parser, retries, news events, and the desk tool.
 
-Fixtures: ``yf_news`` (ANET) and ``yf_news_ceg`` (CEG), both captured from
-``yf.Search(t, news_count=20).news``. Rows go through the real producers:
-``fetch_news_items`` -> ``news.ingest``. Classifier replies are strings in the §5.3 shape.
-Article pages go through ``documents.store_fetched`` with ``FakeResolver``/``FakeConn``;
-no Yahoo article page was captured, so real EDGAR HTML captures stand in as bodies.
+Fixtures: ``yf_news`` (ANET) and ``yf_news_ceg`` (CEG), captured from ``yf.Search``. Rows go
+through ``fetch_news_items`` -> ``news.ingest``. Article pages go through
+``documents.store_fetched``, with real EDGAR HTML captures standing in as bodies.
 """
 
 from __future__ import annotations
@@ -51,7 +48,7 @@ def _payload(conn, job_id):
 
 
 def _reply(inp, special=None, extra=None):
-    """A classifier reply in the §5.3 shape: every id not material unless ``special`` says so."""
+    """A classifier reply: every id not material unless ``special`` says so."""
     out = []
     for row in inp:
         el = {"id": row["id"], "material": False, "category": "other", "reason": "routine coverage"}
@@ -61,7 +58,7 @@ def _reply(inp, special=None, extra=None):
 
 
 def _worker_done(conn, job_id):
-    # run_worker.py owns this step (§9.2 step 2): it marks a finished job done.
+    # run_worker.py owns this step: it marks a finished job done.
     conn.execute("UPDATE jobs SET status='done', finished_at=? WHERE id=?", (NOW, job_id))
 
 
@@ -94,7 +91,7 @@ with temp_root() as root, root.led().connect() as conn:
     twice = _fetcher({"ANET": [FEED_ANET[0], copy.deepcopy(FEED_ANET[0])]})
     with temp_root() as root2, root2.led().connect() as c2:
         r.eq("dedupe: one URL twice in one feed -> one row", news.ingest(c2, ["ANET"], now=NOW, fetch_fn=twice), 1)
-    # G5: one article for CEG and VST -> a row each.
+    # One article for CEG and VST -> a row each.
     store.set_company_status(conn, "VST", "watch", None, NOW)
     n3 = news.ingest(conn, None, now=NOW, fetch_fn=fetch)
     r.eq("dedupe: VST (now watch) adds its 3 rows", n3, len(FEED_VST))
@@ -317,7 +314,7 @@ with temp_root() as root, root.led().connect() as conn:
         conn, ticker="ANET", document_id=99999, now=NOW), NewsError, "no document")
 
 def _lock_free(db) -> bool:
-    """Gate B D2: True when another process could take the write lock now."""
+    """True when another process could take the write lock now."""
     import sqlite3 as _sq
     c = _sq.connect(str(db), timeout=0.05, isolation_level=None)
     try:
@@ -330,7 +327,7 @@ def _lock_free(db) -> bool:
         c.close()
 
 
-# --- gate B D2: no write lock is held during a network call ------------------------
+# --- no write lock is held during a network call ----------------------------------
 with temp_root() as root, root.led().connect() as conn:
     store.upsert_company(conn, ticker="ANET", kind="company", status="holding", now=NOW)
     store.upsert_company(conn, ticker="CEG", kind="company", status="watch", now=NOW)

@@ -1,11 +1,11 @@
-"""The news sweep: headlines, classification, and news events (plan §7.8, §5.4).
+"""The news sweep: headlines, classification, and news events.
 
 1. ``ingest`` fetches yfinance headlines for every ``holding`` and ``watch`` name and
    inserts new rows into ``news_items``. The key is ``(url_hash, ticker)``, with
    ``url_hash`` = SHA-256 of the URL, so one article can concern several tickers.
 2. ``queue_classify`` queues one ``classify_news`` job with at most 40 headlines, oldest
    first. ``classifier_input`` gives the model its rows. ``apply_classification`` stores
-   the reply in the §5.3 shape. A headline with no valid answer gets one more attempt;
+   the reply. A headline with no valid answer gets one more attempt;
    after 3 attempts it is stored as not material with ``reason='unclassified'``.
 3. ``handle_material`` fetches each material article that was classified today and
    creates a ``news`` event (``news:<ticker>:<url_hash>``). A fetch failure keeps the
@@ -33,8 +33,8 @@ CATEGORIES = ("contract", "regulation", "m&a", "management", "guidance", "litiga
 BATCH_LIMIT = 40
 MAX_ATTEMPTS = 3
 REASON_MAX = 160
-EVENTS_PER_DAY = 3          # monitor news events per ticker per day (§7.8 step 3)
-DESK_EVENTS_PER_DAY = 1     # desk news events per ticker per day (§5.4 log_news_event)
+EVENTS_PER_DAY = 3          # monitor news events per ticker per day
+DESK_EVENTS_PER_DAY = 1     # desk news events per ticker per day (log_news_event)
 DESK_MAX_AGE_DAYS = 7
 _ET = ZoneInfo("America/New_York")
 _FENCE = re.compile(r"```(?:json|JSON)?\s*(.*?)```", re.S)
@@ -213,7 +213,7 @@ def _answer(el, n_items: int):
 
 
 def apply_classification(conn, payload, reply_text, *, now) -> dict:
-    """Store one classifier reply (§5.3 shape) for the headlines of ``payload``.
+    """Store one classifier reply for the headlines of ``payload``.
 
     A valid answer sets ``material``, ``category``, ``reason`` (cut to 160 chars) and
     ``classified_at``. An id that is not in the payload is ignored. A headline with no
@@ -335,7 +335,7 @@ def handle_material(conn, *, now, fetch_document) -> list:
 # --- 4. the desk tool ----------------------------------------------------------------
 
 def log_news_event(conn, *, ticker: str, document_id: int, now) -> int:
-    """Create one desk ``news`` event from a stored ``news`` document (§5.4). Returns its id.
+    """Create one desk ``news`` event from a stored ``news`` document. Returns its id.
 
     The document must be a ``news`` document that a ``news_items`` row of ``ticker`` points
     to. ``published_at`` comes from that row (the feed, never the page) and must be within

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Quiver — re-authenticate the Robinhood MCP on the box from your laptop. No desktop.
+# Quiver — re-authenticate the Robinhood MCP on the box from your laptop.
 #
 #   ./deploy/gcp/rh-reauth.sh            # log in, then print the server status
 #   ./deploy/gcp/rh-reauth.sh --status   # print the server status only
@@ -12,7 +12,7 @@
 #
 # The login runs as `quiver`, with the binary and the config dir the service uses. Both come
 # from /etc/quiver/quiver.env. This prevents a login against a different install than the one
-# that trades (the 2026-08-13 split).
+# that trades.
 set -euo pipefail
 
 ZONE="${QUIVER_ZONE:-us-central1-a}"

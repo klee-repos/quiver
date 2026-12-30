@@ -1,12 +1,22 @@
-# Quiver Desk
+<div align="center">
 
-Quiver Desk is a chat-first investing partner on Telegram. You talk to it like you text a
+```text
+█▀█ █ █ ▀█▀ █ █ █▀▀ █▀█
+█▄█ █ █  █  █ █ █▀  █▀▄
+  ▀ ▀▀▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀
+```
+
+[<kbd><b>license</b> PolyForm Noncommercial 1.0.0</kbd>](LICENSE)
+
+</div>
+
+**Quiver Desk** is a chat-first investing partner on Telegram. You talk to it like you text a
 person. It reads SEC filings, earnings calls, and news for the companies in your book. It
 tells you what changed. When a change calls for a trade, it sends you a proposal with
-buttons. **Nothing trades without your tap.**
+buttons. **Nothing trades without your approval.**
 
-> **Quiver trades real money in a real Robinhood account.** Each order needs your tap on an
-> Approve button in Telegram. It can still lose money. This is not financial advice. Read
+> **Quiver trades real money in a real Robinhood account.** Each order needs your approval in
+> Telegram: a tap on the Approve button, or a typed yes. It can still lose money. This is not financial advice. Read
 > [The nine walls](#the-nine-walls) before you connect a broker account.
 
 ---
@@ -60,9 +70,9 @@ The cash sleeve (`SGOV`) is never bought or sold.
          on your Approve: re-quotes, places exactly the checked orders, reports the fills
 ```
 
-Each trading day ends with a **close brief**: two to four short messages with the day's
-P&L, what moved, what happened, what waits on you, and earnings in the next five trading
-days.
+Each trading day ends with a **close brief** of two to four short messages. They give the
+day's P&L, what moved, what happened, and what waits on you. They also list earnings in the
+next five trading days.
 
 ---
 
@@ -79,8 +89,8 @@ runs. The broker runbooks (`EXECUTE.md`, `SNAPSHOT.md`) run as `claude -p` with
 `QUIVER_BROKER_MODEL=claude-sonnet-5-5`. The code holds these defaults. Set an env var only
 to override one.
 
-No model places an order. No model sizes an order. Python sizes every order, and only your
-tap approves one.
+No model places an order. No model sizes an order. Python sizes every order, and only you
+approve one.
 
 ---
 
@@ -108,8 +118,8 @@ book, the theses, the research memory, the proposals, the orders, and the chat.
 ## The tap flow
 
 1. The desk or the analyst calls `propose_trade` or `propose_change`.
-2. Python builds the proposal. For a trade, it sizes each leg toward the target weight and
-   reserves one `orders` row per leg with a fixed `ref_id`. A retry can never mint a second
+2. Python builds the proposal. For a trade, it sizes each leg toward the target weight.
+   It reserves one `orders` row per leg with a fixed `ref_id`. A retry can never mint a second
    order.
 3. The outbox sends a card in plain prose: the exact orders, the dollars, the effect on the
    book, the reason, and the evidence. A trade card has **Approve** and **Reject**. A change
@@ -130,9 +140,12 @@ Rules that apply to every proposal:
 - A proposal expires at the close of the current regular session.
 - A new trade proposal for the same name replaces the old one. The old buttons change to
   "Replaced by #N" and stop working.
-- An Approve tap is refused when the `KILL` file exists, when today is halted, when the
-  market is closed, or less than 5 minutes before the close. The proposal stays open.
-- A "yes" in chat is not an approval. Only the button approves.
+- Approve is refused when the `KILL` file exists, or when the day the order goes is halted.
+  The proposal stays open.
+- When the market is closed, or closes in less than 6 minutes, Approve holds the order. The
+  desk sends it at 9:40 AM ET of the next session. You can **Cancel** it until then.
+- A typed reply such as "yes" or "approve" also decides a card. A weak word ("yes", "ok",
+  "no") counts only when the card is the last message of the desk.
 
 The seven change kinds are `add_company`, `drop_company`, `set_weights`, `set_risk`,
 `set_premise`, `set_thesis`, and `resume_trading`.
@@ -152,13 +165,13 @@ The seven change kinds are `add_company`, `drop_company`, `set_weights`, `set_ri
    `run_broker.py` self-tests the guard before each job.
 3. **Approval only by the owner.** `approvals.handle_tap` (a tap) and
    `approvals.handle_words` (the owner's typed "yes") are the only code that sets `approved`.
-   Python reads the owner's words; no model decides them.
+   Python reads the owner's words. No model decides them.
 4. **No shell and no file writes for the desk or the analyst.** They have typed tools,
    read-only file tools confined to the repo, and web search. A `PreToolUse` hook enforces
    the allowlist. If the hook fails, it denies.
-5. **Secrets stay out of model processes.** The bridge and the worker move every secret
-   into a `Secrets` object and delete it from `os.environ` before the first Claude client
-   starts. The broker runner passes an explicit env to `claude -p`. No tool returns a secret.
+5. **Secrets stay out of model processes.** Before the first Claude client starts, the bridge
+   and the worker move every secret into a `Secrets` object. They delete it from
+   `os.environ`. The broker runner passes an explicit env to `claude -p`. No tool returns a secret.
 6. **Owner allowlist by user id.** A message or a tap counts only from a `from.id` in
    `TELEGRAM_ALLOWED_CHAT_IDS`, in a private chat with that same id.
 7. **Change before trade.** An agent proposes a trade only from an event with new evidence,
@@ -175,7 +188,7 @@ The seven change kinds are `add_company`, `drop_company`, `set_weights`, `set_ri
   Telegram two-step verification (Settings → Privacy and Security → Two-Step Verification).
 - Telegram bot chats are not end-to-end encrypted. Positions and P&L pass through Telegram.
 - A prompt injection in a filing, an article, or a web page can make the desk propose
-  something. It cannot execute anything: you see every proposal and tap it yourself.
+  something. It cannot execute anything: you see every proposal and approve it yourself.
 
 ---
 
@@ -208,10 +221,6 @@ cards, and the research memory.
 Use the venv interpreter (`.venv/bin/python`). On the box, run each command as the `quiver`
 user with `/etc/quiver/quiver.env` loaded ([docs/DEPLOY.md](docs/DEPLOY.md)).
 
-The chat runs on [telegrammar](https://pypi.org/project/telegrammar/). `requirements.lock.txt`
-pins its version (`telegrammar==0.2.1`), and `pip install -r requirements.lock.txt` fetches it
-from PyPI, on the box and on a laptop.
-
 `tick.py` has 23 subcommands. Each prints one JSON line.
 
 | Subcommand | Who calls it |
@@ -225,7 +234,7 @@ from PyPI, on the box and on a laptop.
 | `attribution`, `factors-fetch` | You (read-only factor attribution) |
 | `strategy-history`, `decision-proof` | You (the change log and the proof of one decision) |
 | `send-test` | You (the deploy gate: sends one real Telegram page) |
-| `desk-seed` | You, once at the cutover (idempotent) |
+| `desk-seed` | You, once (idempotent) |
 | `desk-review` | You (queue a deep-dive review of each holding) |
 
 ```bash
@@ -284,7 +293,7 @@ tests/run_e2e.sh --live     # also the live desk e2e (real models; costs tokens)
 | `prompts/` | The prompts of the desk agent, the analyst, the news classifier, the quick reaction, and the broker. |
 | `EXECUTE.md`, `SNAPSHOT.md` | The broker runbooks. |
 | `tick.py` | The operator and runbook subcommands. |
-| `config.yaml` | Start values for the risk and desk settings. Committed; it holds no secrets. |
+| `config.yaml` | Start values for the risk and desk settings. Committed, and it holds no secrets. |
 | `strategy.yaml`, `STRATEGY.md` | Your book and premise, read once by `desk-seed`. Private and gitignored. Copy `strategy.yaml.example` to start. |
 | `.env` | Your secrets. Gitignored. Copy `.env.example` to start. |
 | `state/ledger.db` | The ledger. Gitignored. |

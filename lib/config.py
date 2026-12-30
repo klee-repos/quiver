@@ -1,8 +1,8 @@
 """Load and validate config.yaml into a typed Config object.
 
 Invalid required fields raise ``ConfigError`` at once, so a runner stops instead of
-acting on a bad config. There is no dry-run mode: every order needs the owner's
-Telegram tap, and that tap is the gate (plan §0).
+acting on a bad config. There is no dry-run mode: every order needs the owner's approval
+in Telegram (a tap or a typed yes), and that is the gate.
 
 ``config.yaml`` carries no secrets. ``RH_ACCOUNT_NUMBER`` and the other keys come from
 ``.env`` on the laptop and from ``/etc/quiver/quiver.env`` on the box.
@@ -21,8 +21,8 @@ _PLACEHOLDER_ACCOUNT = "XXXXXXXX"
 
 @dataclass(frozen=True)
 class RiskConfig:
-    """The risk start values. ``desk-seed`` copies the four tunable ones into
-    ``desk_settings``; ``lib/desk/settings.py`` then owns them (plan §10.3)."""
+    """The risk start values. ``desk-seed`` copies the tunable ones into
+    ``desk_settings``; ``lib/desk/settings.py`` then owns them."""
     daily_loss_halt_pct: float
     min_buying_power_buffer: float
     rebalance_drift_band_pct: float = 5.0
@@ -42,7 +42,7 @@ class NotifyConfig:
 @dataclass(frozen=True)
 class StorageConfig:
     """Retention for the log directories. ``retention_days <= 0`` disables pruning.
-    No desk table is ever pruned (plan §6.4)."""
+    No desk table is ever pruned."""
     retention_days: int
     archive_enabled: bool
     archive_backend: str
@@ -63,8 +63,8 @@ DESK_RANGES = {
 
 @dataclass(frozen=True)
 class DeskDefaults:
-    """The ``desk:`` block: start values for the §10.3 settings that the older
-    ``risk:`` block lacks. Each value is checked against its §10.3 range."""
+    """The ``desk:`` block: start values for the desk settings that the ``risk:`` block
+    lacks. Each value is checked against its range in DESK_RANGES."""
     requote_tolerance_pct: float = 1.5
     held_requote_tolerance_pct: float = 8.0
     margin_of_safety_pct: float = 15.0
@@ -86,7 +86,7 @@ class Config:
     raw: dict
     # strategy is Optional[lib.strategy.StrategyConfig] (typed as object to keep config a
     # light leaf). It is None when strategy.yaml is absent or garbled. Only `desk-seed`
-    # reads it: after the cutover the ledger holds the book.
+    # reads it: after that the ledger holds the book.
     strategy_path: str = "strategy.yaml"
     strategy: object = None
     # Goal deposit capture (observability only; fail-safe, never raises).

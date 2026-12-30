@@ -1,12 +1,12 @@
-"""Valuation and the metrics row: deterministic Python over XBRL facts (plan §8).
+"""Valuation and the metrics row: deterministic Python over XBRL facts.
 
 The model gives scenario inputs and cites findings for them. This module does every
 calculation:
 
-* ``compute_metrics`` writes one ``metrics`` row with the §8.1 keys.
-* ``reverse_dcf`` finds the FCF growth that makes the DCF value equal today's EV (§8.2).
+* ``compute_metrics`` writes one ``metrics`` row.
+* ``reverse_dcf`` finds the FCF growth that makes the DCF value equal today's EV.
 * ``fair_values`` turns a thesis valuation (bear, base, bull) into fair values and default
-  levels (§8.3). It refuses a scenario that cites no stored finding.
+  levels. It refuses a scenario that cites no stored finding.
 * ``run_valuation`` gives the same results to the desk and stores nothing.
 * ``price_ladder`` gives, at each price of the thesis and today's price, what the company
   costs and its multiple of sales and profit, on one share count. It stores nothing.
@@ -74,7 +74,7 @@ def _pv_constant(fcf0: float, g: float, r: float, gt: float, n: int) -> float:
 def reverse_dcf(ev, fcf0, r: float, gt: float, n: int):
     """The growth g in [-0.5, 1.0] at which the DCF value equals ``ev``, by bisection to
     1e-6. Returns (g, None), or (None, reason): ``negative_fcf`` when FCF0 <= 0,
-    ``no_solution`` when no root lies in the interval (G26), ``missing_input`` without EV."""
+    ``no_solution`` when no root lies in the interval, ``missing_input`` without EV."""
     if fcf0 is None or float(fcf0) <= 0:
         return None, "negative_fcf"
     if ev is None:
@@ -136,10 +136,10 @@ def _now(now) -> str:
 def compute_metrics(conn, ticker: str, *, cik, settings: dict, now, price_fn: Callable,
                     market_cap_fn: Optional[Callable] = None, technicals_fn: Optional[Callable] = None,
                     next_earnings_fn: Optional[Callable] = None, store: bool = True) -> dict:
-    """Compute the §8.1 metrics of one company and (with ``store``) write one ``metrics`` row.
+    """Compute the metrics of one company and (with ``store``) write one ``metrics`` row.
 
-    Market cap is ``price_fn(ticker)`` x dei shares outstanding; without a dei fact (SPCX)
-    or a price it is ``market_cap_fn(ticker)``. ``technicals_fn`` and ``next_earnings_fn`` give the
+    Market cap is ``price_fn(ticker)`` x dei shares outstanding; without a dei fact or a
+    price it is ``market_cap_fn(ticker)``. ``technicals_fn`` and ``next_earnings_fn`` give the
     last two keys. A seam that raises leaves its value None. Returns the metrics dict.
     The row keeps no null reason; ``run_valuation`` reports the reverse DCF reason."""
     ticker = str(ticker).upper()
@@ -215,7 +215,7 @@ def latest_metrics(conn, ticker: str) -> Optional[dict]:
             "price": row["price"], "metrics": desk_store.loads(row["metrics_json"], {})}
 
 
-# --- fair values (§8.3) --------------------------------------------------------------
+# --- fair values ----------------------------------------------------------------------
 
 def _num(sc: dict, key: str, name: str, default=None) -> float:
     v = sc.get(key, default)
@@ -376,7 +376,7 @@ def _evaluate(conn, ticker: str, valuation: dict, settings: dict, cik) -> dict:
 
 
 def fair_values(conn, ticker: str, valuation: dict, *, settings: dict, cik) -> dict:
-    """Fair values and levels of a thesis valuation (§8.3):
+    """Fair values and levels of a thesis valuation:
     ``{fair_value_low, fair_value_base, fair_value_high, buy_below, trim_above}``.
 
     The bear, base and bull scenarios give low, base and high. The default levels are
@@ -608,7 +608,7 @@ def price_ladder(conn, ticker: str, *, cik, price: Optional[float], price_source
 # --- production seams (network; tests pass fakes) ------------------------------------
 
 def yf_price(ticker: str) -> Optional[float]:
-    """The yfinance last price (§7: live price)."""
+    """The yfinance last price (the live price)."""
     import yfinance as yf
     p = yf.Ticker(ticker).fast_info.get("lastPrice")
     return float(p) if p else None
@@ -633,8 +633,8 @@ def yf_next_earnings(ticker: str) -> Optional[str]:
 
 
 def trend_technicals(ticker: str, *, curr_date: Optional[str] = None, load=None) -> Optional[dict]:
-    """The ``technicals`` key (§8.1): regime, ADX, drawdown and one-year Sharpe from
-    ``lib.dataflows.stockstats_utils.get_technicals`` over the 5-year frame (§8.5)."""
+    """The ``technicals`` key: regime, ADX, drawdown and one-year Sharpe from
+    ``lib.dataflows.stockstats_utils.get_technicals`` over the 5-year frame."""
     from lib import trend
     from lib.dataflows import stockstats_utils as su
     frames: list = []

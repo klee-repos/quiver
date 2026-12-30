@@ -1,4 +1,4 @@
-"""lib/desk/sections.py on the real documents (plan §7.4, §18.9 G2 G3).
+"""lib/desk/sections.py on the real documents.
 
 Run: .venv/bin/python tests/test_desk_sections.py
 """
@@ -193,7 +193,7 @@ def case_s1():
 
 def case_fallback():
     av = fx("av_anet")
-    one = "\n".join(f"{s['speaker']} ({s['title']}): {s['content']}" for s in av["transcript"])  # §7.6 rule 4 form
+    one = "\n".join(f"{s['speaker']} ({s['title']}): {s['content']}" for s in av["transcript"])  # the stored transcript form
     text = one + one
     r.eq("fallback input is 87,880 chars", len(text), 87_880)
     out = sections.split_sections(text, "10-K")
@@ -268,8 +268,7 @@ def case_ingest_error():
 
 
 def case_sweep_blocked():
-    """SEC answers 403 partway through a new filing in the sweep: the sweep raises, and the
-    first sweep after the block ends still makes that filing's event."""
+    """A 403 mid-filing raises from the sweep; the next unblocked sweep still makes the filing's event."""
     from desk_fakes import seams, seed_desk
     from test_desk_events import Routes, anet_drop, edit_recent, event_by_key, recent_index, run_sweep, settings_of
     from lib.desk import events
@@ -306,8 +305,7 @@ def case_sweep_blocked():
 
 
 def case_sweep_blocked_shared_cik():
-    """Two tickers can share a CIK (GOOG, GOOGL), so a sweep can meet a row that the other
-    ticker stored. A 403 then leaves that row."""
+    """A 403 leaves a row that the other ticker of a shared CIK (GOOG, GOOGL) stored."""
     from desk_fakes import seams, seed_desk
     from test_desk_events import Routes, anet_drop, settings_of
     from lib.desk import events

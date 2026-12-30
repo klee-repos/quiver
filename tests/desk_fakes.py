@@ -1,9 +1,9 @@
-"""Shared fakes for the desk suites (plan §18.1 rule 5).
+"""Shared fakes for the desk suites.
 
 No network, no LLM, no broker. Every fake records its calls so a test can assert on them.
-Fixtures are the real captures in ``tests/fixtures/desk`` (§18.3); ``fx(id)`` loads one.
+Fixtures are the real captures in ``tests/fixtures/desk``; ``fx(id)`` loads one.
 
-Seams (§18.2), and the contract each fake implements:
+Seams, and the contract each fake implements:
   * opener(url, headers, timeout) -> (status:int, headers:dict, body:bytes). A body may be
     gzip bytes when headers has "Content-Encoding: gzip". It never raises for an HTTP status.
   * sleep(seconds), clock() -> float (monotonic seconds). ``FakeClock`` gives both.
@@ -27,7 +27,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 FIX = REPO / "tests" / "fixtures" / "desk"
 
-# §18.3 id -> file name.
+# fixture id -> file name.
 FX = {
     "sub_anet": "sub_0001596532.json.gz",
     "sub_spcx": "sub_0001181412.json.gz",
@@ -90,7 +90,7 @@ def fx(fid: str):
 
 
 class Results:
-    """The plain-assert harness every desk suite uses (§18.1 rule 1)."""
+    """The plain-assert harness every desk suite uses."""
 
     def __init__(self, name: str):
         self.name = name
@@ -257,8 +257,9 @@ class FakeConn:
 
 
 class TempRoot:
-    """A temp QUIVER_ROOT (§18.1 rule 2): config.yaml, state/tmp, state/triggers,
-    logs/desk, and a fresh ledger. Never touches state/ledger.db."""
+    """A temp QUIVER_ROOT: config.yaml, state/tmp, state/triggers, logs/desk, and a fresh ledger.
+    Never touches state/ledger.db.
+    """
 
     def __init__(self, *, strategy_text: str | None = None, extra_config: str = ""):
         self.path = Path(tempfile.mkdtemp(prefix="quiver_desk_"))
@@ -307,7 +308,7 @@ def temp_root(**kw) -> TempRoot:
     return TempRoot(**kw)
 
 
-# --- producers (§18.1 rule 4): ledger state through the real code -----------------
+# --- producers: ledger state through the real code ---------------------------------
 
 FX["ex992_ceg"] = "ex992_ceg.htm.gz"
 
@@ -444,11 +445,12 @@ def seed_desk(root: "TempRoot", *, book: str = TEST_BOOK, load: bool = True, ope
 
 def rh_snap_file(*, positions=None, buying_power=None, equity=None, quotes=None, at=None,
                  approval=None, drop_positions=True):
-    """The captured ``rh_snap`` with VALUES changed (rule 4). ``positions`` maps a symbol to
-    a quantity: the captured entries are kept in order and their symbol and quantity values
-    set (no entry is added). ``quotes`` maps a symbol to a price: the matching captured
-    quote entries get that price and fresh venue times at ``at`` (ISO UTC). A symbol with no
-    captured quote takes an unused captured entry's slot (its symbol value changes)."""
+    """The captured ``rh_snap`` with VALUES changed. ``positions`` maps a symbol to a quantity:
+    the captured entries are kept in order and their symbol and quantity values set (no entry
+    is added). ``quotes`` maps a symbol to a price: the matching captured quote entries get
+    that price and fresh venue times at ``at`` (ISO UTC). A symbol with no captured quote takes
+    an unused captured entry's slot (its symbol value changes).
+    """
     data = fx("rh_snap")
     at = at or "2026-08-05T14:00:00Z"
     venue = at.replace("Z", ".000000000Z")
@@ -503,8 +505,9 @@ STD_SNAP = {"positions": {"ANET": 2, "CEG": 1, "SGOV": 11},
 
 
 def snapshot(root: "TempRoot", *, at="2026-08-05T13:35:00Z", **kw) -> dict:
-    """``snap``: the real ``snapshot-commit`` on ``rh_snap`` with the §18.4 values (ANET 2 sh at
-    $150.00, CEG 1 at $300.00, SGOV 11 at $100.00, buying power $300.00: deployable $2,000)."""
+    """``snap``: the real ``snapshot-commit`` on ``rh_snap`` with ANET 2 sh at $150.00, CEG 1 at
+    $300.00, SGOV 11 at $100.00 and buying power $300.00 (deployable $2,000).
+    """
     from lib.desk import execution
     vals = {**STD_SNAP, **kw}
     data = rh_snap_file(positions=vals["positions"], quotes=vals["quotes"], buying_power=vals["buying_power"],

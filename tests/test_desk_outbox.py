@@ -1,10 +1,7 @@
-"""The outbox: send to the owner and mirror each message (plan §4.4, §10.1 rule 3; test table
-``test_desk_outbox.py``, case ``outbox.mirror``).
+"""The outbox: send to the owner and mirror each message.
 
-The transport is a recording fake ``transport(method, params) -> dict``. Its answers use only
-the Bot API's documented minimal shapes: ``{"ok": true, "result": {"message_id": N}}`` and
-``{"ok": false, "error_code": 400, "description": "Bad Request: can't parse entities: ..."}``.
-The ``tg`` capture is pending. No network, no LLM, no broker.
+The transport is a recording fake ``transport(method, params) -> dict`` whose answers use only the
+Bot API's documented minimal shapes. No network, no LLM, no broker.
 
 Run: .venv/bin/python tests/test_desk_outbox.py
 """

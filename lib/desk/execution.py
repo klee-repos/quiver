@@ -1,6 +1,6 @@
 """Execution: exec-prepare, exec-check, exec-commit, fills, snapshot-prepare and
-snapshot-commit (plan §11). ``tick.py`` exposes each as a subcommand; ``run_broker.py``
-and the broker runbooks (EXECUTE.md, SNAPSHOT.md) call them.
+snapshot-commit. ``tick.py`` exposes each as a subcommand; ``run_broker.py`` and the broker
+runbooks (EXECUTE.md, SNAPSHOT.md) call them.
 
 The broker model never reshapes data. Each JSON file it writes is an object keyed by tool
 name whose values are the raw tool results, unchanged (a list in call order when it called
@@ -172,7 +172,7 @@ def parse_orders(file_obj: dict) -> Optional[list]:
 # --- shared checks -------------------------------------------------------------------
 
 def read_input(path: str, *, root: Path, now_dt, max_age_s: Optional[float] = INPUT_MAX_AGE_S) -> dict:
-    """Read a runbook file. Its realpath must be inside ``state/tmp`` (G13), and with
+    """Read a runbook file. Its realpath must be inside ``state/tmp``, and with
     ``max_age_s`` the file must be at most that old by its modification time."""
     tmp = os.path.realpath(root / "state" / "tmp")
     real = os.path.realpath(path if os.path.isabs(path) else root / path)
@@ -216,7 +216,7 @@ def _add_message(conn, pid: int, text: str) -> None:
 
 def _fail_proposal(conn, pid: int, code: str, text: str) -> None:
     """Set an approved/executing proposal ``failed`` and skip every never-sent leg. A
-    proposal with a leg in ``placing`` is never failed (§11.1 step 4)."""
+    proposal with a leg in ``placing`` is never failed."""
     placing = conn.execute("SELECT 1 FROM orders WHERE proposal_id=? AND state IN "
                            "('placing','placed','partially_filled')", (pid,)).fetchone()
     _set_reason(conn, pid, text, code)
@@ -241,7 +241,7 @@ def _fmt_price(p: float) -> str:
 
 
 def is_styled(leg: dict) -> bool:
-    """A limit or stop leg (owner, 2026-11-09): whole shares, the owner's prices, no requote."""
+    """A limit or stop leg: whole shares, the owner's prices, no requote."""
     return (leg.get("type") or "market") != "market"
 
 
@@ -271,8 +271,8 @@ def _phase_key(job_id) -> str:
 
 
 def _redact(obj, secret: str):
-    """``obj`` with every string that holds ``secret`` replaced. No tool returns a secret
-    (§5.2), and ``ledger_query`` can read every column."""
+    """``obj`` with every string that holds ``secret`` replaced. No tool returns a secret,
+    and ``ledger_query`` can read every column."""
     if not secret:
         return obj
     if isinstance(obj, dict):
@@ -333,7 +333,7 @@ def _daily_loss(led, conn, sett: dict, equity: float, now: str) -> tuple:
     return False, drop
 
 
-# --- exec-prepare (§11.1 step 5) -------------------------------------------------------
+# --- exec-prepare -----------------------------------------------------------------------
 
 def exec_prepare(led, cfg: Config, proposal_id: int, *, recovery: bool = False, now_dt=None) -> dict:
     now_dt = now_dt or store.utc_now()
@@ -359,7 +359,7 @@ def exec_prepare(led, cfg: Config, proposal_id: int, *, recovery: bool = False, 
         code = text = None
         expires = store.parse_ts(prop["expires_at"])
         decided = store.parse_ts(prop["decided_at"])
-        # A held approval (§10.5 check 4) counts its age from the job's send time.
+        # A held approval counts its age from the job's send time.
         held = conn.execute("SELECT not_before FROM broker_jobs WHERE kind='execute' AND proposal_id=? "
                             "AND recovery=0 ORDER BY id DESC LIMIT 1", (proposal_id,)).fetchone()
         send_at = store.parse_ts(held[0]) if held and held[0] else None
@@ -368,7 +368,7 @@ def exec_prepare(led, cfg: Config, proposal_id: int, *, recovery: bool = False, 
         start = send_at or decided
         plan_err = None
         if send_at is not None:
-            # A held order waited for hours: the plan may have changed after the tap (§10.6).
+            # A held order waited for hours: the plan may have changed after the tap.
             try:
                 proposals.check_trade_plan(conn, cfg, prop)
             except proposals.ProposalError as e:
@@ -421,7 +421,7 @@ def _job_tolerance(conn, sett: dict, proposal_id) -> float:
     return float(sett["requote_tolerance_pct"])
 
 
-# --- exec-check (§11.2 steps 2 and 5, recovery step 2) ----------------------------------
+# --- exec-check -------------------------------------------------------------------------
 
 def exec_check(led, cfg: Config, proposal_id: int, phase: str, file_obj: dict, *, now_dt=None,
                file_error: Optional[str] = None) -> dict:
@@ -526,7 +526,7 @@ def _check_sells(led, conn, cfg, prop, legs, file_obj, now_dt, file_error) -> di
     base = proposals.valuation_base(conn, snap, now_dt, None, snap)
     deployable = base["deployable"]
     min_notional = max(float(sett["min_trade_notional"]), sizing.MIN_SELL_NOTIONAL_USD)
-    # A sized owner trade (§10.6): the owner approved this exact sale, and the plan moves to it
+    # A sized owner trade: the owner approved this exact sale, and the plan moves to it
     # only when it fills, so the plan's target does not cap it. A sale of all of it is an exit.
     payload = store.loads(prop.get("payload_json"), {}) or {}
     sized = bool(payload.get("sized"))
@@ -605,7 +605,7 @@ def _check_buys(led, conn, cfg, prop, legs, file_obj, now_dt, file_error) -> dic
     deployable = base["deployable"]
     bp = pf["buying_power"]
     cash_t = cfg.risk.cash_sleeve_ticker
-    # The card's money rule (proposals.build_trade, §10.6): an owner trade may spend the cash
+    # The card's money rule (proposals.build_trade): an owner trade may spend the cash
     # the plan keeps; only a set cash_floor_pct binds it. Every other trade keeps the plan's
     # cash share. The rule comes from the payload Python wrote, never from a model.
     payload = store.loads(prop.get("payload_json"), {}) or {}
@@ -703,8 +703,7 @@ def match_order(leg: dict, orders: list, taken: set) -> Optional[dict]:
     """The broker order of a ``placing`` leg: symbol, side, ``agent_initiated``, the same
     amount, and ``created_at`` at or after the leg's ``submitted_at`` minus 2 minutes. An
     order id another leg holds is skipped. The order's own ``ref_id`` is Robinhood's, not
-    ours (production 2026-10-22: leg 81e748c5 came back as 01a16428), so an equal ``ref_id``
-    is a match when it occurs and a different one proves nothing."""
+    ours: an equal ``ref_id`` is a match, and a different one proves nothing."""
     for o in orders:
         if o.get("id") in taken:
             continue
@@ -829,7 +828,7 @@ def _check_recover(led, conn, cfg, prop, legs, file_obj, now_dt, file_error) -> 
     return {"action": "place" if resend else "none", "legs": resend}
 
 
-# --- exec-commit (§11.2 step 3) --------------------------------------------------------
+# --- exec-commit ------------------------------------------------------------------------
 
 # A validation error starts with its status: "Error: 400 Bad Request: {...}". Only 400 and
 # 422 count. 408, 409 and 429 stay unknown: Robinhood can hold an order after a timeout or
@@ -927,8 +926,8 @@ def exec_commit(led, cfg: Config, proposal_id: int, file_obj: dict, *, now_dt=No
 
 
 def _decision_row(conn, prop: dict, leg: dict, now: str) -> None:
-    """One ``decisions`` row per placed leg (G25), so ``reflect`` and the track record
-    score the desk's real trades."""
+    """One ``decisions`` row per placed leg, so ``reflect`` and the track record score the
+    desk's real trades."""
     exists = conn.execute("SELECT 1 FROM decisions WHERE run_id=?", (leg["ref_id"],)).fetchone()
     if exists:
         return
@@ -940,7 +939,7 @@ def _decision_row(conn, prop: dict, leg: dict, now: str) -> None:
                   leg.get("check_quote"), prop.get("rationale"), json.dumps(proof)))
 
 
-# --- fills (§11.2 steps 4 and 6) -------------------------------------------------------
+# --- fills ------------------------------------------------------------------------------
 
 def fills_window(led) -> str:
     """``created_at_gte`` from the leg rows and the old pending orders: the oldest
@@ -956,12 +955,12 @@ def fills_window(led) -> str:
 
 def apply_fills(led, conn, orders: list, *, window: str, now: str, count_misses: bool = False) -> dict:
     """Record the broker state of every order that has a ``broker_order_id`` and no final
-    fill. A desk leg moves with its order (§11.1 step 9).
+    fill. A desk leg moves with its order.
 
     One read that misses a desk leg proves nothing: the model can filter or drop orders when
     it writes the file. Only ``snapshot-commit`` counts a miss (``count_misses``). At 2 misses
-    the leg ends ``outcome_unknown``. A row with no proposal (an old bot order) keeps the
-    one-miss ``not_found`` rule."""
+    the leg ends ``outcome_unknown``. A row with no proposal keeps the one-miss ``not_found``
+    rule."""
     by_id = {str(o.get("id") or ""): o for o in orders if o.get("id")}
     marks = ",".join("?" for _ in led.TERMINAL_FILL_STATES)
     pending = [dict(r) for r in conn.execute(
@@ -1017,7 +1016,7 @@ def cmd_fills(led, file_obj: dict, *, now_dt=None) -> dict:
     return {"ok": True, "window": window, **res}
 
 
-# --- snapshot-prepare / snapshot-commit (§11.1 step 6, §11.4) -------------------------
+# --- snapshot-prepare / snapshot-commit -------------------------------------------------
 
 def snapshot_prepare(led, cfg: Config) -> dict:
     from lib import universe
@@ -1120,7 +1119,7 @@ def pop_messages(led, proposal_id: int) -> list:
         return msgs
 
 
-# --- requote proposals (§11.1 step 10) -------------------------------------------------
+# --- requote proposals ------------------------------------------------------------------
 
 def build_requote(led, cfg: Config, proposal_id: int, *, now_dt=None, yf_price_fn=None) -> Optional[dict]:
     """After a job, build the new pending proposal for a requoted proposal (the whole

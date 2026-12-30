@@ -1,1 +1,1 @@
-"""Quiver — autonomous once-daily trading bot support library."""
+"""Quiver Desk support library."""

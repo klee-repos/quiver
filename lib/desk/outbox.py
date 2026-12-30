@@ -1,4 +1,4 @@
-"""Send to the owner and mirror every message into ``chat_messages`` (plan §4, §10.1 rule 3).
+"""Send to the owner and mirror every message into ``chat_messages``.
 
 Every desk process sends through this module: the chat bridge, the worker, the broker
 runner and the monitor. A send is one Telegram message; a long text is split. Each send
@@ -85,7 +85,7 @@ def trade_buttons(proposal_id: int, nonce: str) -> list:
 
 
 def held_buttons(proposal_id: int, nonce: str, label: str) -> list:
-    """A held trade (plan §10.5 check 4): the label, then Cancel. Cancel sends the Reject
+    """A held trade: the label, then Cancel. Cancel sends the Reject
     callback. Until the send time, the tap code cancels the held job with it."""
     return [[{"text": label, "callback_data": "noop"}],
             [{"text": "Cancel", "callback_data": f"p:{proposal_id}:{nonce}:r", "style": "danger"}]]

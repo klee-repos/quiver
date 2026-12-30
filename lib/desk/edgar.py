@@ -1,4 +1,4 @@
-"""The SEC EDGAR client, the ticker-to-entity map, and filing rows (plan §7.1, §7.2).
+"""The SEC EDGAR client, the ticker-to-entity map, and filing rows.
 
 ``EdgarClient`` sends ``User-Agent`` and ``Accept-Encoding: gzip`` on every request. It
 starts at most ``rps`` requests in any one second per process: each request takes one of
@@ -173,7 +173,7 @@ def _limiter_for(clock, rps: float) -> _Limiter:
 
 
 class EdgarClient:
-    """A rate-limited, retrying EDGAR GET client (§7.1)."""
+    """A rate-limited, retrying EDGAR GET client."""
 
     def __init__(self, user_agent: str, *, opener=None, sleep=time.sleep, clock=time.monotonic,
                  rps: float = 5.0, timeout: float = TIMEOUT_S):
@@ -271,7 +271,7 @@ def _map_rows(source: str, data) -> list:
 
 def _write_map(conn, source: str, rows: list, now: str) -> int:
     """Upsert one file's rows. A ``company_tickers`` row replaces any row; a
-    ``company_tickers_mf`` row never replaces a ``company_tickers`` row (§7.2 order)."""
+    ``company_tickers_mf`` row never replaces a ``company_tickers`` row."""
     if source == "company_tickers":
         sql = ("INSERT INTO sec_ticker_map (ticker, cik, series_id, title, source, fetched_at) "
                "VALUES (?,?,?,?,?,?) ON CONFLICT(ticker) DO UPDATE SET cik=excluded.cik, "
@@ -287,7 +287,7 @@ def _write_map(conn, source: str, rows: list, now: str) -> int:
 
 
 def refresh_ticker_maps(conn, client, now, force: bool = False) -> dict:
-    """Refresh both SEC ticker files into ``sec_ticker_map`` (§7.1 rule 4).
+    """Refresh both SEC ticker files into ``sec_ticker_map``.
 
     A file checked less than 7 days ago sends nothing (unless ``force``). Otherwise send a
     conditional GET with the stored ``Last-Modified`` value. A 304 keeps the rows. A 200
@@ -324,7 +324,7 @@ def refresh_ticker_maps(conn, client, now, force: bool = False) -> dict:
     return out
 
 
-# --- overrides and resolution (§7.2) -----------------------------------------------
+# --- overrides and resolution -------------------------------------------------------
 
 OVERRIDES = (
     ("SPCX", "0001181412", "company",
@@ -340,7 +340,7 @@ OVERRIDES = (
 
 
 def seed_overrides(conn) -> int:
-    """Write the four §7.2 override rows. An existing row stays. Returns the rows inserted."""
+    """Write the four override rows. An existing row stays. Returns the rows inserted."""
     n = 0
     for ticker, cik, kind, note in OVERRIDES:
         cur = conn.execute("INSERT OR IGNORE INTO sec_overrides (ticker, cik, kind, note) VALUES (?,?,?,?)",
@@ -358,7 +358,7 @@ def _map_row(conn, ticker: str):
 
 
 def resolve(conn, ticker: str) -> dict:
-    """Ticker -> ``{ticker, cik, kind, series_id, title}`` (§7.2 order). An override with a
+    """Ticker -> ``{ticker, cik, kind, series_id, title}``. An override with a
     NULL CIK takes the CIK and series id from the map and keeps its own kind. Raises
     ``UnknownTicker`` when nothing names the ticker."""
     t = str(ticker or "").strip().upper()

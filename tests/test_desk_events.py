@@ -1,9 +1,8 @@
-"""The EDGAR sweep and the analysis queue (plan §9.1 steps 4 and 9, §18.9 G28).
+"""The EDGAR sweep and the analysis queue.
 
 Each case is a ``case_*`` function in ``CASES``. A case seeds a temp ledger with the real
-``desk-seed`` over the SEC captures with some filings DROPPED (rule 4: a test may drop
-entries or change values), then runs ``events.sweep`` with the full captures, so the
-dropped filings arrive as new. Events and jobs come from the real producers.
+``desk-seed`` over the SEC captures with some filings DROPPED (a test may drop entries or
+change values), so ``events.sweep`` with the full captures finds them as new.
 Run: .venv/bin/python tests/test_desk_events.py
 """
 
@@ -355,7 +354,7 @@ def case_others():
         clock.unpin()
 
 
-# --- the queue (§9.1 step 9) and the worker's transitions (G28) -------------------------
+# --- the queue and the worker's transitions ---------------------------------------------
 
 class FakeTransport:
     """The Telegram seam of the outbox: every send succeeds with a new message id."""
@@ -456,7 +455,7 @@ def case_queue():
             r.eq("queue a third run queues nothing (drift stays)", events.queue_analysis(led, now=NOW), [])
             r.eq("queue drift still new", one(led, "SELECT status FROM events WHERE id=?", drift), "new")
             r.eq("queue 8 analyze_event jobs in all", one(led, "SELECT COUNT(*) FROM jobs") - n_jobs0, 8)
-            # G28: queued -> analyzed -> noted or proposed; a twice-failed job -> failed.
+            # queued -> analyzed -> noted or proposed; a twice-failed job -> failed.
             ev_noted, ev_prop, ev_fail = oldest[0], oldest[1], oldest[2]
             w, transport = make_worker(root, led, {ev_noted: "noted", ev_prop: "proposed", ev_fail: "fail"})
             job_of = {json.loads(job_row(led, j)["payload_json"])["event_id"]: j for j in jobs}
@@ -579,8 +578,7 @@ def case_queue_news_group():
 
 
 def case_companyfacts_down():
-    """companyfacts answers 503 or 404 while a new 10-Q arrives: the sweep still makes the
-    10-Q's event, and a later sweep takes the facts."""
+    """A companyfacts 503 or 404 still makes the 10-Q's event; a later sweep takes the facts."""
     url = edgar.companyfacts_url("0001596532")
 
     class Down(Routes):
@@ -624,8 +622,7 @@ def case_companyfacts_down():
 
 
 def case_corrupt_gzip():
-    """A gzip answer with a damaged stream (``zlib.error``) is a bad answer like any other: the
-    sweep reports it and goes on, and a 10-Q whose companyfacts are damaged keeps its event."""
+    """A damaged gzip stream is reported, the sweep goes on, and the 10-Q keeps its event."""
     good = gzip.compress(b"{}" * 100)
     bad = good[:10] + b"\xff" * 8 + good[18:]
 

@@ -1,13 +1,4 @@
-"""Tiny filesystem helper: crash-safe atomic text write.
-
-Shared by lib/reflect_memory (and anything else that needs a durable rewrite).
-Write to a temp file in the same directory, then os.replace — on POSIX that swap
-is atomic, so a crash mid-write never leaves a half-written file behind.
-
-This is the one primitive the framework's own markdown log (tradingagents/agents/
-utils/memory.py) reimplements; we keep our copy here so lib/ never imports the
-vendored framework (the dependency only ever points the other way).
-"""
+"""Crash-safe atomic text write: a temp file in the same directory, then os.replace."""
 
 from __future__ import annotations
 

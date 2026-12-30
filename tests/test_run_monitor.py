@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""``deploy/runner/run_monitor.py``: one hourly monitor run (plan §9.1, §18.4 table).
+"""``deploy/runner/run_monitor.py``: one hourly monitor run.
 
-Recording stubs replace every outward seam: the ``tick`` calls, ``systemctl``, the pager,
-the Telegram transport, yfinance prices and news. The SEC answers come from the captured
-files (``SecFixtures``). A new filing is made the producible way: the seed reads the ANET
-submissions with the Q2 10-Q entry dropped, and the monitor then reads the full capture.
+Recording stubs replace every outward seam (``tick``, ``systemctl``, the pager, Telegram,
+yfinance); the SEC answers come from the captured files. To make a new filing, the seed reads the
+ANET submissions with the Q2 10-Q entry dropped, and the monitor then reads the full capture.
 
 Times: 2026-10-28 is a regular session (EDT, 9:30-16:00 ET). 2026-11-27 is a half day
 (EST, close 13:00 ET). Each case pins its own clock and unpins it in a ``finally``.
@@ -48,7 +47,8 @@ def et(s: str) -> datetime:
 
 def drop_acc(accs):
     """A ``SecFixtures`` drop function: remove the entries of these accessions from the
-    columnar ``filings.recent`` arrays (rule 4: drop entries, add no key)."""
+    columnar ``filings.recent`` arrays (drop entries, add no key).
+    """
     def fn(d):
         rec = d["filings"]["recent"]
         keep = [i for i, a in enumerate(rec["accessionNumber"]) if a not in accs]
@@ -544,7 +544,7 @@ def case_misc(r: Results):
              [("drift", 0, "waiting", [pid])])
         r.ok("misc: the item keeps P's build-time legs (with the weights)",
              items and "weight_now" in json.dumps(json.loads(items[0]["cards_json"]).get(str(pid))), items)
-        # After-close ticks: once, after the brief, with the plan's arguments.
+        # After-close ticks: once, after the brief, with the expected arguments.
         ticks = h.run_ticks()
         reflect_path = h.root.path / "state" / "tmp" / "reflect_input.json"
         r.eq("misc: after-close tick calls in order", ticks, [["reflect", "--input", str(reflect_path)]] + AFTER_CLOSE_TICKS)
@@ -622,7 +622,7 @@ def case_misc(r: Results):
     with_root(et("2026-10-28 09:00"), metrics_seq)
 
     def duplicate_seq(h: Harness):
-        # Two pending min_trade_notional cards from the old producer (it superseded no change).
+        # Two pending cards on one key (superseding is stubbed out while they are built).
         from lib.desk import proposals
         h.clock.set(et("2026-10-28 15:00"))
         keep = proposals.supersede_changes
@@ -649,11 +649,10 @@ def case_misc(r: Results):
     with_root(et("2026-10-28 09:00"), duplicate_seq)
 
 
-# --- path units (§9.1 step 9b) ---------------------------------------------------------
+# --- path units -----------------------------------------------------------------------
 
 def case_drift_in_flight(r: Results):
-    """A drift name with an order in flight (a held order: an Approve tap after the close)
-    leaves the drift card. Before, build_trade refused the whole card for the day."""
+    """A drift name with an order in flight waits: no drift card and no refusal."""
     def seq(h: Harness):
         now = store.iso(et("2026-10-28 16:30"))
         with h.led.transaction() as c:

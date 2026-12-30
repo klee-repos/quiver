@@ -1,4 +1,4 @@
-"""The daily close brief: the model that ``lib/notify.render_brief`` turns into prose (plan §12).
+"""The daily close brief: the model that ``lib/notify.render_brief`` turns into prose.
 
 The monitor builds it once per trading day, at the first run that starts 15 minutes or
 more after the close, after the drift step. It is deduplicated on the ``notifications``

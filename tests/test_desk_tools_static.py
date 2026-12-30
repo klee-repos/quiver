@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The desk tool set ``lib/desk/tools.py`` (plan §5.4, §13.3, §14.10 W3).
+"""The desk tool set ``lib/desk/tools.py``.
 
-Static cases parse the source: the registry against the §5.4 tables, the W3 name list, the
-``broker_jobs`` kinds a tool can reach, and the import closure and call graph that must not
-reach ``approvals``, ``execution`` or ``proposals.apply_change``. The smoke case calls each
-tool through ``tools.call`` on an empty ledger with fakes for every network seam.
+Static cases parse the source: the tool registry, the banned names, the ``broker_jobs`` kinds a
+tool can reach, and the import closure and call graph, which must not reach ``approvals``,
+``execution`` or ``proposals.apply_change``. The smoke case calls each tool through
+``tools.call`` on an empty ledger with fakes for every network seam.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ r = Results("desk-tools-static")
 TOOLS_PY = REPO / "lib" / "desk" / "tools.py"
 OWNER = "987654321"
 
-# §5.4, written out from the plan tables.
+# The tool sets, written out by hand.
 READ = ["portfolio_view", "refresh_portfolio", "get_quotes", "get_book", "list_companies", "get_company",
         "search_research", "list_filings", "get_filing_sections", "get_document", "get_financials", "get_metrics",
         "run_valuation", "price_ladder", "get_technicals", "get_transcript", "get_etf_lookthrough",
@@ -37,12 +37,12 @@ D_WRITE = ["react", "say", "load_company", "fetch_document", "record_finding", "
            "add_rule", "retire_rule", "retire_lesson", "plan_trade", "approve_card", "broker_read"]
 A_WRITE = ["report", "load_company", "fetch_document", "record_finding", "add_note", "log_news_event",
            "record_verdict", "record_forecast", "withdraw_proposal", "propose_trade", "propose_change"]
-# The reflect job (§6.5): a read subset, the report, and the lesson curator. No card, no write to research.
+# The reflect job: a read subset, the report, and the lesson curator. No card, no write to research.
 R_TOOLS = ["get_learning", "get_track_record", "get_company", "get_events", "get_proposals", "search_research",
            "get_document", "report", "curate_lessons"]
 W3_NAMES = {"approvals", "execution", "handle_tap", "apply_change", "subprocess", "Popen", "shutil",
             "write_text", "write_bytes",
-            # A dynamic import can load lib.desk.execution by a built string, so W3 refuses it.
+            # A dynamic import can load lib.desk.execution by a built string, so it is refused.
             "importlib", "import_module", "__import__"}
 
 
@@ -121,7 +121,7 @@ def case_registry():
     r.raises("registry: an unknown role is refused", lambda: tools.role_tool_names("broker"), ValueError)
 
 
-# --- no_refs (W3) ------------------------------------------------------------------
+# --- no_refs ----------------------------------------------------------------------
 
 def _open_mode(call: ast.Call):
     """The mode of an ``open`` call: a string, None (no mode = read), or '?' (not a constant)."""
@@ -139,8 +139,9 @@ def _open_mode(call: ast.Call):
 
 
 def w3_hits(src: str) -> list:
-    """The W3 items (§14.10) in a source text: an import, or an identifier in any function,
-    from the W3 list; ``os.system``/``os.popen``; an ``open()`` whose mode writes."""
+    """The banned items in a source text: an import or an identifier in any function from the
+    banned list, ``os.system``/``os.popen``, or an ``open()`` whose mode writes.
+    """
     tree = ast.parse(src)
     hits = []
     for node in ast.walk(tree):
@@ -177,7 +178,7 @@ def w3_hits(src: str) -> list:
 def case_no_refs():
     r.eq("no_refs: tools.py has no W3 import, identifier or write-mode open()",
          w3_hits(TOOLS_PY.read_text(encoding="utf-8")), [])
-    # The scan finds each W3 item when a source holds it.
+    # The scan finds each banned item when a source holds it.
     planted = {
         "approvals": "def f():\n    from lib.desk import approvals\n",
         "execution": "def f(c):\n    return execution.exec_check(c)\n",
@@ -322,21 +323,20 @@ def case_jobs_kind():
                 found.append((node, kind))
                 if kind not in ("'snapshot'", "'query'"):
                     bad.append((node, s[:120], kind))
-    # A query job (2026-11-09) runs one Robinhood read or no-money action: the guard allows no
-    # place in it, and brokerq.validate refuses a cancel (only a confirmed card queues one).
+    # A query job runs one Robinhood read or no-money action: the guard allows no place in it,
+    # and brokerq.validate refuses a cancel (only a confirmed card queues one).
     r.eq("jobs_kind: each broker_jobs INSERT a tool can reach uses kind 'snapshot' or 'query'", bad, [])
     r.eq("jobs_kind: the reachable broker_jobs INSERTs", sorted(found),
          [("lib.desk.brokerq:enqueue", "'query'"), ("lib.desk.store:enqueue_snapshot_job", "'snapshot'")])
-    # The textual rule of W3 on tools.py itself.
+    # The textual ban on tools.py itself.
     src = TOOLS_PY.read_text(encoding="utf-8")
     r.ok("jobs_kind: tools.py itself holds no INSERT INTO broker_jobs with another kind",
          all("'snapshot'" in m.group(2) for m in _INS.finditer(src)), [m.group(0) for m in _INS.finditer(src)])
 
 
-# --- state_writes (W3) --------------------------------------------------------------
-# W3 refuses the approval and execution modules by name. This rule reads the SQL text of
-# every function a tool can reach, so a new statement that approves a proposal, checks or
-# reviews a leg, or changes a broker job fails even when it imports nothing.
+# --- state_writes -----------------------------------------------------------------
+# Reads the SQL of every function a tool can reach, so a statement that approves a proposal,
+# checks or reviews a leg, or changes a broker job fails even when it imports nothing.
 
 GUARDED = {
     "proposals": {"state", "decided_by", "decided_at", "nonce", "kind", "payload_json", "payload_sha256",
@@ -357,8 +357,8 @@ STATE_WRITE_GRANTS = {
     ("lib.desk.proposals:end_pending",
      "UPDATE orders SET state=?, finalized=1, skip_reason=COALESCE(skip_reason, ?) WHERE proposal_id=? "
      "AND state='proposed'"),
-    # §10.6: a plan change the owner asked for in this turn is stored as an applied change
-    # (kind 'change', origin 'owner'). It is never a trade and moves no order.
+    # A plan change the owner asked for in this turn is stored as an applied change (kind
+    # 'change', origin 'owner'). It is never a trade and moves no order.
     ("lib.desk.proposals:apply_owner_change",
      "INSERT INTO proposals (kind, origin, owner_message_id, payload_json, payload_sha256, rationale, "
      "evidence_json, created_by, created_at, expires_at, state, nonce, decided_at, decided_by) "
@@ -495,7 +495,7 @@ def case_state_writes():
     vals = [{e.value for e in gd.comparators[0].elts if isinstance(e, ast.Constant)} for gd in guards]
     r.eq("state_writes: end_pending refuses every state but expired, superseded and withdrawn", vals,
          [END_PENDING_STATES])
-    # The rule binds on each form it must refuse (the probes of the adversarial round).
+    # The rule binds on each form it must refuse.
     planted = {
         "approve, state not first": "UPDATE proposals SET decided_by='desk', state='approved' WHERE id=1",
         "approve by a parameter": "UPDATE proposals SET state=? WHERE id=1",
@@ -544,8 +544,8 @@ def case_closure():
     g, reached = tool_graph()
     r.ok("closure: no call path from a tool reaches proposals.apply_change",
          "lib.desk.proposals:apply_change" not in reached)
-    # §10.6: a tool reaches the plan changes (apply_owner_change -> _apply_plan) but never a
-    # risk setting or the halt. Those stay behind the Confirm tap.
+    # A tool reaches the plan changes (apply_owner_change -> _apply_plan) but never a risk
+    # setting or the halt. Those stay behind the Confirm tap.
     r.ok("closure (sanity): a tool reaches the owner-turn plan apply",
          {"lib.desk.proposals:apply_owner_change", "lib.desk.proposals:_apply_plan"} <= reached)
     r.ok("closure: no call path from a tool reaches settings.write (a risk setting)",
@@ -688,8 +688,9 @@ def case_smoke():
 
 
 def case_promise_and_labels():
-    """promise_read keeps a promise only when a job will file a read (2026-11-03 ANET); report
-    refuses a report-style label; price_ladder needs a loaded name."""
+    """promise_read keeps a promise only when a job will file a read; report refuses a report-style
+    label; price_ladder needs a loaded name.
+    """
     clock = FakeClock("2026-08-05T14:00:00Z").pin_market()
     try:
         with temp_root() as root:

@@ -1,14 +1,14 @@
-"""Load and validate strategy.yaml: the seed input of ``tick.py desk-seed`` (plan §16.1).
+"""Load and validate strategy.yaml: the seed input of ``tick.py desk-seed``.
 
 It parses the goal, the macro thesis, the books, and the two ``risk_policy`` start values
 (``per_name_max_pct``, ``cash_floor_pct``). It does not size, trade, or read limits.
-After the cutover the ledger holds the book; only a confirmed proposal changes it.
+After the seed the ledger holds the book; only the owner changes it.
 
 Two failure postures, on purpose:
   * load_strategy() is STRICT (validate-or-raise): ``desk-seed`` and the tests want a loud
     failure on a bad book.
   * the lib.config hook is FORGIVING: it leaves cfg.strategy=None on any failure.
-The keys of retired features (``learning``, ``consistency``, ``sleeves``) are ignored.
+Other keys (``learning``, ``consistency``, ``sleeves``) are ignored.
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ class Holding:
 class Book:
     name: str
     default: bool
-    enabled: bool        # an OFF book (dial-up) may be recommended but not activated
+    enabled: bool        # the default book must be enabled
     holdings: Tuple[Holding, ...]
 
 
@@ -167,9 +167,8 @@ def _parse_book(name: str, raw: object, allow: frozenset) -> Book:
 def load_strategy(path) -> StrategyConfig:
     """Parse + validate strategy.yaml. Raises StrategyError on any problem.
 
-    Strict by design: setup (`tick.py strategy-set`) and tests want a loud
-    failure on a bad book. The forgiving absent->None behavior lives in the
-    lib.config hook, not here.
+    Strict by design. The forgiving absent->None behavior lives in the lib.config hook,
+    not here.
     """
     p = Path(path)
     if not p.exists():
@@ -227,8 +226,7 @@ def load_strategy(path) -> StrategyConfig:
     if not books[default_book].enabled:
         raise StrategyError(f"strategy.yaml: the default book '{default_book}' must be enabled")
 
-    # The two risk_policy keys the desk reads (§10.3). Every other key of an older file
-    # (learning, consistency, sleeves, the PTJ knobs) is ignored.
+    # The two risk_policy keys the desk reads. Every other key is ignored.
     rp_raw = raw.get("risk_policy") or {}
     if not isinstance(rp_raw, dict):
         raise StrategyError("strategy.yaml: risk_policy must be a mapping")

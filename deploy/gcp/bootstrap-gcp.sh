@@ -25,7 +25,7 @@ put() {  # $1 = key, $2 = value
     && echo "  $name  <- set"
 }
 
-# A fixed list, not every .env key (plan §15.3). Each non-empty key gets a new version on each
+# A fixed list, not every .env key. Each non-empty key gets a new version on each
 # run. terraform/main.tf `locals.secrets` must list each key the box reads, or the read is a 403.
 echo "[1] secrets from .env -> Secret Manager"
 for k in RH_ACCOUNT_NUMBER CLAUDE_CODE_OAUTH_TOKEN TELEGRAM_BOT_TOKEN TELEGRAM_ALLOWED_CHAT_IDS TELEGRAM_ALERT_CHAT_IDS SEC_USER_AGENT ALPHA_VANTAGE_API_KEY; do

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The monitor: one hourly run of the desk's change detection (plan §9.1).
+"""The monitor: one hourly run of the desk's change detection.
 
 ``quiver.timer`` fires Monday to Friday at :40, 11:40 to 23:40 UTC. Pure Python: no LLM and
 no broker. Each step catches its own errors, logs them, and pages once per day with the
@@ -8,8 +8,8 @@ stage of its own name. The steps, in order:
   snapshot (queue a broker snapshot in or just after the session), edgar (the EDGAR sweep,
   the day's first metrics, pending transcripts), news, levels (session only), drift and the
   close brief (once a day, after the close), expire, queue (analysis jobs), path_unit, and
-  after the close: reflect, benchmark, learn (grade the journal and queue the reflect job,
-  plan §6.5), goal, prune. The last line is one JSON status line.
+  after the close: reflect, benchmark, learn (grade the journal and queue the reflect job),
+  goal, prune. The last line is one JSON status line.
 
 Under KILL the monitor still detects events and queues analysis: research is harmless.
 
@@ -135,7 +135,6 @@ class Monitor:
                                       and now_et >= self.last_close + DAILY_AFTER_CLOSE)
         return {"open": self.open, "day": self.day}
 
-    # --- §9.1 step 3 ---------------------------------------------------------------
     def snapshot(self):
         now_et = self.now.astimezone(market.ET)
         recent_close = self.last_close is not None and now_et - self.last_close < SNAPSHOT_AFTER_CLOSE \
@@ -161,7 +160,6 @@ class Monitor:
             waited += 5
         return "waited 180 s"
 
-    # --- §9.1 step 4 ---------------------------------------------------------------
     def edgar_sweep(self):
         seams = self.get_seams()
         sett = self.settings()
@@ -186,7 +184,7 @@ class Monitor:
             for n in names:
                 events.compute_company_metrics(self.led, n["ticker"], cik=n["cik"], settings=sett, seams=seams)
             self.set_state("metrics_day", self.day)
-        # Pending transcripts (§7.6 step 3).
+        # Pending transcripts.
         try:
             with self.led.connect() as conn:
                 transcripts.try_pending(conn, api_key=seams.av_key or "", now=store.iso(self.now),
@@ -195,14 +193,12 @@ class Monitor:
             self.page("transcripts", f"{type(e).__name__}: {e}", severity="warning")
         return res
 
-    # --- §9.1 step 5 ---------------------------------------------------------------
     def news_sweep(self):
         with self.led.connect() as conn:
             n = news.ingest(conn, now=store.iso(self.now), fetch_fn=self.news_fetch)
             job = news.queue_classify(conn, store.iso(self.now))
         return {"new": n, "job": job}
 
-    # --- §9.1 step 6 ---------------------------------------------------------------
     def check_levels(self):
         if not self.open:
             return "closed"
@@ -211,7 +207,6 @@ class Monitor:
         self.status["events"] += len(res["events"])
         return res
 
-    # --- §9.1 step 7 ---------------------------------------------------------------
     def post_close_snapshot(self):
         with self.led.connect() as conn:
             row = conn.execute("SELECT captured_at FROM broker_snapshots ORDER BY id DESC LIMIT 1").fetchone()
@@ -279,7 +274,6 @@ class Monitor:
         self.set_state(f"drift_done:{self.day}", store.iso(self.now))
         return res
 
-    # --- §9.1 step 8 ---------------------------------------------------------------
     def expire(self):
         with self.led.transaction() as conn:
             moved = proposals.expire_due(conn, self.now)
@@ -304,7 +298,6 @@ class Monitor:
         return {"expired": len(moved), "replaced": [m["id"] for m in replaced], "closed": stale,
                 "agenda": agenda_ended}
 
-    # --- §9.1 step 9 ---------------------------------------------------------------
     def queue(self):
         jobs = events.queue_analysis(self.led, now=store.iso(self.now))
         rc.touch_trigger(ROOT, "worker", store.iso(self.now))
@@ -329,7 +322,6 @@ class Monitor:
             self.page("path_unit", "quiver-broker.path is not active on two runs in a row in the session")
         return {"broker_path": out, "streak": streak}
 
-    # --- §9.1 step 10 --------------------------------------------------------------
     def close_brief(self):
         if not self.after_close_today or not self.post_close_snapshot() or brief.already_sent(self.led, self.day):
             return "not due"
@@ -356,7 +348,6 @@ class Monitor:
         brief.mark_sent(self.led, self.day, self.box.chat_id, now)
         return {"messages": len(msgs), "agenda": iid, "fyi_closed": closed}
 
-    # --- §9.1 step 11 --------------------------------------------------------------
     def after_close(self):
         if not self.after_close_today or self.state(f"after_close_done:{self.day}") or not self.post_close_snapshot():
             return "not due"
@@ -398,7 +389,7 @@ class Monitor:
 
     def learn(self):
         """Grade the journal (``tick.py learn-grade``), then queue one reflect job when enough
-        forecasts resolved since the last one (plan §6.5)."""
+        forecasts resolved since the last one."""
         graded = self._check(self.tick(["learn-grade"], timeout=600))
         now = store.iso(self.now)
         job = None
