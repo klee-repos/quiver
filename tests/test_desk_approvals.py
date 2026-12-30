@@ -1014,7 +1014,41 @@ def case_words():
                                ("I didnt wanna kill it", None, False),
                                ("don\u2019t just cancel it, that cancel was a typo", None, False),
                                ("don\u2019t wanna cancel it, that cancel was a typo", None, False),
-                               ("don\u2019t want to cancel it, that cancel was a typo", None, False)):
+                               ("don\u2019t want to cancel it, that cancel was a typo", None, False),
+                               # "don't" forbids the cancel, whatever adds force to it.
+                               ("don\u2019t fucking cancel it", None, False),
+                               ("don\u2019t actually cancel it", None, False),
+                               ("don\u2019t even cancel it", None, False),
+                               ("don\u2019t you cancel it", None, False),
+                               ("don\u2019t you dare cancel it", None, False),
+                               ("don\u2019t you fucking dare cancel it", None, False),
+                               ("please don\u2019t let it cancel", None, False),
+                               ("don\u2019t let that get cancelled", None, False),
+                               ("I don\u2019t want you to cancel it", None, False),
+                               ("I don\u2019t want it cancelled", None, False),
+                               ("I don\u2019t want that order to be canceled", None, False),
+                               # The same "don't" before another wish asks for the cancel.
+                               ("I don\u2019t want it anymore cancel it", "reject", False),
+                               ("I don\u2019t want it cancel it", "reject", False),
+                               ("don\u2019t need this kill it", "reject", False),
+                               ("why don\u2019t you just cancel it", "reject", False),
+                               ("why the hell don\u2019t you cancel it", "reject", False),
+                               ("don\u2019t you think you should cancel it", "reject", False),
+                               # Emphasis after any negation changes nothing.
+                               ("I wouldnt fucking cancel it", None, False),
+                               ("you shouldn\u2019t actually cancel it", None, False),
+                               ("I wouldn\u2019t dare cancel it", None, False),
+                               ("it wont even cancel, kill it", "reject", False),
+                               # One negation covers both verbs that "or" joins.
+                               ("I wouldn't cancel or kill it", None, False),
+                               ("I wouldnt cancel or reject that", None, False),
+                               ("I wouldn\u2019t cancel that order, or reject it", None, False),
+                               ("you shouldnt cancel it nor even kill it", None, False),
+                               ("it hasnt cancelled, cancel or kill it", "reject", False),
+                               # "or" after another request joins nothing to the negation.
+                               ("it didnt cancel so fix it or kill it", "reject", False),
+                               ("you didnt cancel it try again or kill it", "reject", False),
+                               ("it wasnt cancelled, cancel it or else", "reject", False)):
         got = approvals.words_intent(text)
         r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
 
