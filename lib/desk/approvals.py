@@ -370,12 +370,13 @@ _APOSTROPHE = re.compile("(?<=[a-z])[\u2018\u2019\u201b\u02bc\u2032\u00b4\u0060\
 # A yes sends money, so any of these, or a word that ends in "n't", stops it.
 _NEGATIONS = {"cant", "cannot", "wont", "didnt", "doesnt", "isnt", "havent", "shouldnt", "wouldnt", "couldnt",
               "arent", "aint", "wasnt", "werent", "hasnt", "hadnt", "mustnt", "neednt", "donot", "dnt"}
+# What a negation must lead to for it to negate the cancel: "(just) cancel", "(want to) kill".
+_THEN_NO = r"(?:[ \t]+(?:want[ \t]+to|wanna|just|ever))*[ \t]+(?:cancel|reject|kill)"
 # A no sends nothing, and may give its reason ("cancel it, I can't afford that"): only a
 # negation of the cancel itself stops it.
-_NEGATED_NO = re.compile(r"(?:n't|\b(?:" + "|".join(sorted(_NEGATIONS)) + r"))"
-                         r"(?:[ \t]+(?:want[ \t]+to|wanna|just|ever))*[ \t]+(?:cancel|reject|kill)")
+_NEGATED_NO = re.compile(r"(?:n't|\b(?:" + "|".join(sorted(_NEGATIONS)) + r"))" + _THEN_NO)
 # "don't" is a hedge word, but the hedge check does not see a phone's curly "don’t".
-_DONT_CANCEL = re.compile(r"\bdon't(?:[ \t]+(?:want[ \t]+to|wanna|just|ever))*[ \t]+(?:cancel|reject|kill)")
+_DONT_CANCEL = re.compile(r"\bdon't" + _THEN_NO)
 
 
 def words_intent(text: str) -> dict:
