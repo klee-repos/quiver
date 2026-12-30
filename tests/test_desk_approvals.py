@@ -1008,7 +1008,13 @@ def case_words():
                                ("please don\u2019t ever cancel it, that cancel was a typo", None, False),
                                ("don\u2019t reject it, that reject was a typo", None, False),
                                ("don\u2019t kill it, that cancel was a typo", None, False),
-                               ("it hasn\u2019t cancelled, I don\u2019t want it, cancel it", "reject", False)):
+                               ("it hasn\u2019t cancelled, I don\u2019t want it, cancel it", "reject", False),
+                               # The words that may stand between "not" and the cancel, after any negation.
+                               ("I wouldnt just cancel it", None, False), ("you shouldnt ever reject it", None, False),
+                               ("I didnt wanna kill it", None, False),
+                               ("don\u2019t just cancel it, that cancel was a typo", None, False),
+                               ("don\u2019t wanna cancel it, that cancel was a typo", None, False),
+                               ("don\u2019t want to cancel it, that cancel was a typo", None, False)):
         got = approvals.words_intent(text)
         r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
 
