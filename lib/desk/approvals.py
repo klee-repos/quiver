@@ -383,27 +383,36 @@ _THEN_NO = r"(?:[ \t]+" + _FORCE + r")*[ \t]+" + _VERB
 _ORDER = r"(?:it|that|this|them|#?\d+|(?:the|that|this|my)[ \t]+(?:order|trade|card|one))"
 # "or" carries a negation to the next verb: "wouldnt cancel it or kill it". Only words that
 # name the order can stand between: "didnt cancel so fix it or kill it" asks for the kill.
-_OR_NO = (r"(?:\w*(?:[ \t]+(?:(?:it|that|this|them|the|order|trade|card)\b|#?\d+))*[ \t]*,?"
+_OR_NO = (r"(?:\w*(?:[ \t]+(?:" + _ORDER + r"|the|order|trade|card)\b)*[ \t]*,?"
           r"[ \t]*\bn?or" + _THEN_NO + r")*")
 # "don't actually want it cancelled", "didn't get that cancelled", "don't want it to cancel".
 _DONE_NO = (r"(?:[ \t]+" + _FORCE + r")*[ \t]+(?:(?:want|need|have|get|see)[ \t]+" + _ORDER
             + r"(?:[ \t]+(?:to[ \t]+)?(?:be|get))?[ \t]+(?:cancell?ed|killed|rejected)"
             r"|(?:want|need)[ \t]+" + _ORDER + r"[ \t]+to[ \t]+" + _VERB + r")")
+# "wouldn't", "shouldn't", "mustn't", "no need" and "nobody" advise against the cancel, whatever
+# stands between them and it. The other negations often start a complaint that then asks for it
+# ("it didnt cancel so kill it").
+_ADVISED_NO = (r"(?:\b(?:would|should|must)n'?t|\bno[ \t]+(?:need|reason|point|one)|\bnobody)\b"
+               r"[^,.;:!\n]*\b" + _VERB + r"\b")
 # A no sends nothing, and may give its reason ("cancel it, I can't afford that"): only a
 # negation of the cancel itself stops it.
-_NEGATED_NO = re.compile(r"(?:n't|\b(?:" + "|".join(sorted(_NEGATIONS)) + r"))(?:" + _THEN_NO + _OR_NO
+_NEGATED_NO = re.compile(_ADVISED_NO + _OR_NO + r"|\b" + _VERB + r"[ \t]+nothing\b|(?:n't|\b(?:" + "|".join(sorted(_NEGATIONS)) + r"))(?:" + _THEN_NO + _OR_NO
                          + r"|" + _DONE_NO + r")")
-# "don't" forbids: "don't you dare cancel it", "don't let it cancel", "I don't want you to
-# cancel it". It is a hedge word, but the hedge check does not see a phone's curly "don’t".
-# "I don't think you should cancel it" forbids; "don't you think you should" asks.
-_DONT_CANCEL = re.compile(r"\bdon't(?:(?:[ \t]+" + _FORCE + r")*[ \t]+think[ \t]+(?:you|u|we|i)[ \t]+should)?"
-                          r"(?:[ \t]+(?:" + _FORCE + r"|go(?:[ \t]+and)?|you(?:[ \t]+all)?|u|ya|yall|y'all"
-                          r"|let[ \t]+(?:" + _ORDER + r"|anyone|anybody)(?:[ \t]+(?:get|be))?"
-                          r"|(?:want|need)[ \t]+(?:you|u)[ \t]+to|(?:hit|press|tap|click)(?:[ \t]+the)?)"
-                          r"|,?[ \t]*\bunder[ \t]+any[ \t]+circumstances\b,?)*"
-                          r"[ \t]+" + _VERB)
-# "why don't you cancel it" asks for the cancel.
-_WHY_DONT = re.compile(r"\bwhy[ \t]+(?:the[ \t]+(?:hell|fuck)[ \t]+)?don't[ \t]+(?:you|u|we)\b")
+# "don't" is a hedge word, so the message cancels nothing. The wordings below ask for the cancel
+# all the same: "why don't you", and a reason, then the cancel ("I don't like it, cancel it",
+# "don't want it cancel it"). One that is missing here cancels nothing, which the owner can say
+# again. A list of ways to forbid cancelled the order on each way it missed.
+_REASON = (r"(?:want|need)[ \t]+(?:it|this|that)(?:[ \t]+any[ \t]?more)?|have[ \t]+the[ \t]+money"
+           r"|(?:like|trust)[ \t]+(?:it|this|that)|just[ \t]+sit[ \t]+there|even[ \t]+care|think[ \t]+so")
+_DONT_ASKS = re.compile(
+    r"\bwhy[ \t]+(?:the[ \t]+(?:hell|fuck)[ \t]+)?don't[ \t]+(?:you|u|we|ya|yall|y'all)\b"
+    r"|\bdon't[ \t]+you[ \t]+think[ \t]+(?:you|u|we)[ \t]+should\b"
+    # The reason runs straight into the cancel.
+    r"|\bdon't[ \t]+(?:" + _REASON + r")(?=[ \t]+" + _VERB + r"\b)"
+    # The reason is a clause of its own: no cancel in it, then a comma or the end.
+    r"|\bdon't[ \t]+(?:(?:even|really|actually)[ \t]+)?(?:want|need|like|trust|care|have|think|understand|believe)\b"
+    r"(?:(?!\b" + _VERB + r")[^,.;:!\n])*(?=[,.;:!\n]|$)"
+    r"|\bdon't(?=,[ \t]*just[ \t]+" + _VERB + r"\b)")
 
 
 def words_intent(text: str) -> dict:
@@ -412,7 +421,8 @@ def words_intent(text: str) -> dict:
     holds only decision words, filler and card numbers. A question, a hedge word, or a yes
     and a no together give no intent. So does a negated yes, or a negated cancel with no plain
     one beside it."""
-    raw = str(text or "").strip().lower()
+    # A phone's "don\u2019t" and a keyboard's "don't" read alike.
+    raw = _APOSTROPHE.sub("'", str(text or "").strip().lower())
     toks = [t for t in _TOKEN.findall(raw) if t.strip() and t not in {".", ",", "!", ":", ";", "-", "—"}]
     nums = [int(t.lstrip("#")) for t in toks if t.lstrip("#").isdigit()]
     words = [t for t in toks if not t.lstrip("#").isdigit()]
@@ -421,16 +431,13 @@ def words_intent(text: str) -> dict:
         return out
     yes = {w for w in words if w in _YES}
     no = {w for w in words if w in _NO}
-    if bool(yes) == bool(no) or any(w in _HEDGE for w in words):
+    hedged = _DONT_ASKS.sub(" ", raw) if no and not yes else raw
+    if bool(yes) == bool(no) or any(w in _HEDGE for w in _TOKEN.findall(hedged)):
         return out
-    spoken = _APOSTROPHE.sub("'", raw)
-    if yes and any(w.endswith("n't") or w in _NEGATIONS for w in _TOKEN.findall(spoken)):
-        return out
-    forbids = _WHY_DONT.sub(" ", spoken)
-    if no and _DONT_CANCEL.search(forbids):
+    if yes and any(w.endswith("n't") or w in _NEGATIONS for w in _TOKEN.findall(raw)):
         return out
     # A plain cancel beside the negated one ("it hasnt cancelled, cancel it") is still a cancel.
-    rest, negated = _NEGATED_NO.subn(" ", spoken)
+    rest, negated = _NEGATED_NO.subn(" ", raw)
     if no and negated and _STRONG_NO.isdisjoint(_TOKEN.findall(rest)):
         return out
     extra = [w for w in words if w not in _YES and w not in _NO and w not in _FILLER]

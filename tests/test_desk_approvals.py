@@ -1090,7 +1090,46 @@ def case_words():
                                ("I don\u2019t want it to, cancel it", "reject", False),
                                ("I don\u2019t think so cancel it", "reject", False),
                                ("you didnt get it to cancel", "reject", False),
-                               ("no don\u2019t, just cancel it", "reject", False)):
+                               ("no don\u2019t, just cancel it", "reject", False),
+                               # A "don't" that nobody listed keeps the order, whatever stands after it.
+                               ("don\u2019t press cancel", None, False),
+                               ("don\u2019t turn around and cancel it", None, False),
+                               ("don\u2019t auto cancel it", None, False),
+                               ("don\u2019t then cancel it", None, False),
+                               ("don\u2019t necessarily cancel it", None, False),
+                               ("don\u2019t feel like you have to cancel it", None, False),
+                               ("don\u2019t please cancel it", None, False),
+                               ("don\u2019t auto cancel it, that cancel was a typo", None, False),
+                               ("I wouldnt cancel that one or kill it", None, False),
+                               ("I wouldn\u2019t cancel my order or kill it", None, False),
+                               # "why don't" asks, however "you" is spelt.
+                               ("why don\u2019t ya cancel it", "reject", False),
+                               ("why don\u2019t y'all cancel it", "reject", False),
+                               # A reason, then the cancel, with either apostrophe.
+                               ("I don\u2019t like it, cancel it", "reject", False),
+                               ("I don't like it, cancel it", "reject", False),
+                               ("why don't you cancel it", "reject", False),
+                               ("cancel it, I don\u2019t trust it", "reject", False),
+                               ("I don\u2019t like it cancel it", "reject", False),
+                               ("I don\u2019t believe in it, cancel it", "reject", False),
+                               # "wouldn't", "shouldn't" and "mustn't" advise against, whatever stands after them.
+                               ("you shouldnt auto cancel it", None, False),
+                               ("I wouldn\u2019t go and cancel it", None, False),
+                               ("you mustn\u2019t ever auto cancel that", None, False),
+                               ("I shouldnt have sent that, cancel it", "reject", False),
+                               # Other ways to say that nothing is to be cancelled.
+                               ("no need to cancel it", None, False),
+                               ("no reason to cancel it", None, False),
+                               ("nobody cancel it", None, False),
+                               ("no one cancel that", None, False),
+                               ("cancel nothing", None, False),
+                               ("no need to wait, cancel it", None, False),
+                               ("no point holding, cancel it", "reject", False),
+                               ("no one asked for this, kill it", "reject", False),
+                               ("no cancel it", "reject", True),
+                               # None of that ever approves: a yes sends money.
+                               ("why don\u2019t you approve it", None, False),
+                               ("I don\u2019t care, approve it", None, False)):
         got = approvals.words_intent(text)
         r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
 
