@@ -693,7 +693,7 @@ def assigned(text: str) -> dict:
 
 RETIRED = ("OPENROUTER_API_KEY", "GLM_API_KEY", "DEEPSEEK_API_KEY", "RESEND_API_KEY", "RESEND_FROM",
            "NOTIFY_TO", "NOTIFY_ALERTS_TO", "CONGRESS_API_KEY")
-MODELS = ("QUIVER_DESK_MODEL", "QUIVER_ANALYST_MODEL", "QUIVER_CLASSIFIER_MODEL", "QUIVER_BROKER_MODEL")
+MODELS = ("QUIVER_DESK_MODEL", "QUIVER_ANALYST_MODEL", "QUIVER_CLASSIFIER_MODEL", "QUIVER_BROKER_MODEL", "QUIVER_REPLY_MODEL")
 for fname in ("deploy/runner/runner.env.example", ".env.example"):
     text = (REPO / fname).read_text(encoding="utf-8")
     keys = assigned(text)

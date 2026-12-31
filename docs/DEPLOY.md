@@ -127,8 +127,8 @@ ALPHA_VANTAGE_API_KEY`. It skips an empty key. Then it pushes `strategy.yaml` as
 
 The model IDs have defaults in the code (`QUIVER_DESK_MODEL=claude-sonnet-5-5`,
 `QUIVER_ANALYST_MODEL=claude-opus-5-5`, `QUIVER_CLASSIFIER_MODEL=claude-haiku-5-5`,
-`QUIVER_BROKER_MODEL=claude-sonnet-5-5`). Do not put them in `quiver.env` unless you
-override one.
+`QUIVER_BROKER_MODEL=claude-sonnet-5-5`, `QUIVER_REPLY_MODEL=claude-opus-5-6`). Do not put
+them in `quiver.env` unless you override one.
 
 ## 2. Provision with Terraform
 

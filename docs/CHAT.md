@@ -360,13 +360,16 @@ after your tap, the desk tells you: "The broker has not started #41 yet."
 updates, each tap in that batch changes nothing. The bridge answers "I was offline when you
 tapped. Tap again." and keeps the buttons.
 
-**A "yes" in chat approves the card**. Python reads a plain reply ("yes",
-"approve", "do it", "cancel 51") and decides the card as a tap does, with no desk turn
-(`approvals.handle_words`). A weak word ("yes", "ok", "no") decides only when the card is the
-desk's last message; a strong word ("approve", "cancel") or the card number always does. A
-reply with more in it, or a yes to a question after the card, goes to the desk, which calls
-`approve_card` with the owner's message id. Python still reads the owner's own words. A
-question, a "but" or a "wait" is never a decision.
+**A "yes" in chat approves the card**. A reader model says what a typed reply means
+(`lib/desk/reading.py`, `prompts/reply_reader.md`): approve, reject or neither, and which card.
+It is a call of its own with no tools. It sees only the owner's message and the card's checked
+fields. Python then decides the card as a tap does, with no desk turn
+(`approvals.handle_words`). A reply that names neither the act nor the card ("yes", "do it")
+decides only when the card is the desk's last message, and a mere "ok" or "sure" approves
+nothing. A reply with more in it, or a yes to a question after the card, goes to the desk,
+which calls `approve_card` with the owner's message id; the reader reads the same message
+again. A question never approves, and neither does a condition, a change or a delay. If the
+reader fails, nothing is decided and the buttons still work.
 
 ## The research memory
 
@@ -512,9 +515,9 @@ down act as old taps when it starts (see "What happens on a tap").
 
 ## Orders, cancels and Robinhood from the chat
 
-- **Approve in words.** Reply "yes, approve", "do it" or "approve 51". Python reads the
-  words and decides the card; the buttons still work. "cancel" stops an order held for the
-  open. A message with a question or a "but" goes to the desk.
+- **Approve in words.** Reply "yes, approve", "do it" or "approve 51". The reply is read
+  and the card decided; the buttons still work. "cancel" stops an order held for the open. A
+  question or a condition goes to the desk.
 - **Limit and stop orders.** "Buy 2 VRT at 195 or less, good till cancelled" or "put a stop on
   CEG at 240". The card shows the shares, the price and GTC.
 - **Cancel an open order.** "Cancel my VRT order". The desk reads the open orders, then sends

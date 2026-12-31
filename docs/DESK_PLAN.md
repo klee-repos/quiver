@@ -562,9 +562,9 @@ then asserts that `os.environ` holds only the allowlist before the first SDK cli
    owner asks for a trade, pass `origin={"owner_message_id": <the id of that message>}`.
 6. A trade moves a holding toward its target. To own more or less of a name, propose a
    weight change.
-7. A "yes" in chat approves a card (2026-11-09). Python reads a plain reply by itself. For a
-   reply with more in it, call `approve_card` with the owner's message id; Python reads the
-   owner's own words. Never point the owner to a button.
+7. A "yes" in chat approves a card (2026-11-09). A plain reply is read before your turn. For
+   a reply with more in it, call `approve_card` with the owner's message id; the reader reads
+   the owner's own message. Never point the owner to a button.
 8. Before you say you do not know, run `search_research`. Record each new fact with
    `record_finding` and its exact quote. Record the owner's preferences with `add_note`.
 9. `<desk_updates>` lists what the desk already sent or did. Do not repeat it unless asked.
@@ -1821,13 +1821,15 @@ access to, I want as a command I can call from chat".
 1. **One short message per turn.** `say` sends one message of at most 500 characters per
    turn and refuses a second. The desk says the most important thing, asks the one
    question, and waits. A card is a short table: one line per order, the cash, when it sends.
-2. **A typed reply decides a card.** `approvals.handle_words` reads the owner's stored
-   message in Python. A plain reply ("yes, approve", "do it", "cancel 51") decides the card
-   with no desk turn. A weak word ("yes", "no") decides only when the card is the desk's last
-   message; a strong word ("approve", "cancel") or the card number always does. A message
-   with a question, "but", "wait" or a change in it decides nothing. A reply with more in it
-   goes to the desk, whose `approve_card` names the card and the owner message; Python still
-   reads the words. After that, the tap's checks 2 to 6 run as for a tap.
+2. **A typed reply decides a card.** A reader model (`lib/desk/reading.py`, a call of its own
+   with no tools) says what the owner's stored message means: approve, reject or neither, which
+   card, and how plainly (changed 2026-12-31; before, word lists in Python read it).
+   `approvals.handle_words` decides from that. A plain reply ("yes, approve", "do it", "cancel
+   51") decides the card with no desk turn. A reply that names neither the act nor the card
+   decides only when the card is the desk's last message. A question never approves, and a
+   condition, a change or a delay decides nothing. A reply with more in it goes to the desk,
+   whose `approve_card` names the card and the owner message; the reader reads that message
+   again. After that, the tap's checks 2 to 6 run as for a tap.
 3. **A held order sends at the open.** A held order (§10.5 check 4) compares the open price
    with the card's price against `held_requote_tolerance_pct` (8), not the 1.5% of an order
    that goes at once. Each leg is still sized to the plan at the open price. Before this,
@@ -2239,10 +2241,10 @@ report` / `report-send`). The `halt`, `auth_error` and `error` pages stay as the
 3. **Approval only by the owner.** `lib/desk/approvals.py` is the only code that sets
    `approved`. `handle_tap` checks `from.id`, the chat, the message, the nonce, the state,
    and the expiry, and it claims in one conditional `UPDATE`. Since 2026-11-09 the owner's
-   typed reply approves too: `handle_words` reads the owner's stored message in Python (a
-   plain yes or no, no hedge, no question, the card in the chat before it) and then runs the
-   tap's checks 2 to 6. The desk's `approve_card` names a card and an owner message of the
-   turn; Python reads the words. A test proves that no tool imports the approval code. Since
+   typed reply approves too: `handle_words` takes what a reader model with no tools says the
+   owner's stored message means (the card in the chat before it) and then runs the tap's checks
+   2 to 6. The desk's `approve_card` names a card and an owner message of the turn; the reader
+   reads that message. A test proves that no tool imports the approval code. Since
    2026-11-04 (§10.6) a plan change from the owner's own message applies without a tap; a
    risk setting and lifting a halt still need the Confirm tap, and a test proves that no tool
    reaches the code that writes them.

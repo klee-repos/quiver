@@ -83,6 +83,7 @@ next five trading days.
 | Desk agent | `quiver-chat` | `QUIVER_DESK_MODEL=claude-sonnet-5-5` | Talks with you. Reads the research memory. Sends proposals. |
 | Analyst | `quiver-worker` | `QUIVER_ANALYST_MODEL=claude-opus-5-5` | Analyzes each event and each deep-dive. Records findings and verdicts. |
 | News classifier | `quiver-worker` | `QUIVER_CLASSIFIER_MODEL=claude-haiku-5-5` | Marks each headline material or not. JSON only, no tools. |
+| Reply reader | `quiver-chat` | `QUIVER_REPLY_MODEL=claude-opus-5-6` | Reads your typed reply to a card: approve, reject or neither. JSON only, no tools. |
 
 The classifier model also picks the quick reaction for a message that arrives while a turn
 runs. The broker runbooks (`EXECUTE.md`, `SNAPSHOT.md`) run as `claude -p` with
@@ -165,7 +166,9 @@ The seven change kinds are `add_company`, `drop_company`, `set_weights`, `set_ri
    `run_broker.py` self-tests the guard before each job.
 3. **Approval only by the owner.** `approvals.handle_tap` (a tap) and
    `approvals.handle_words` (the owner's typed "yes") are the only code that sets `approved`.
-   Python reads the owner's words. No model decides them.
+   A model reads what the owner's typed reply means, in a call of its own: no tools, and only
+   the owner's message and the card's checked fields. Python decides what that does. The desk
+   and analyst models cannot speak for the owner.
 4. **No shell and no file writes for the desk or the analyst.** They have typed tools,
    read-only file tools confined to the repo, and web search. A `PreToolUse` hook enforces
    the allowlist. If the hook fails, it denies.

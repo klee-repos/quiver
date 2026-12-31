@@ -30,6 +30,7 @@ DEFAULT_MODELS = {
     "QUIVER_ANALYST_MODEL": "claude-opus-5-5",
     "QUIVER_CLASSIFIER_MODEL": "claude-haiku-5-5",
     "QUIVER_BROKER_MODEL": "claude-sonnet-5-5",
+    "QUIVER_REPLY_MODEL": "claude-opus-5-6",
 }
 ENV_ALLOWLIST = ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "XDG_CACHE_HOME", "CLAUDE_CODE_OAUTH_TOKEN",
                  "CLAUDE_BIN", "ANTHROPIC_API_KEY")
@@ -51,6 +52,7 @@ class Runtime:
     claude_bin: Optional[str]
     config_dir: str
     cfg: object = None
+    reply_model: str = DEFAULT_MODELS["QUIVER_REPLY_MODEL"]
 
     @classmethod
     def from_env(cls, env=None, *, load_cfg: bool = True) -> "Runtime":
@@ -65,6 +67,7 @@ class Runtime:
                    analyst_model=e.get("QUIVER_ANALYST_MODEL") or DEFAULT_MODELS["QUIVER_ANALYST_MODEL"],
                    classifier_model=e.get("QUIVER_CLASSIFIER_MODEL") or DEFAULT_MODELS["QUIVER_CLASSIFIER_MODEL"],
                    broker_model=e.get("QUIVER_BROKER_MODEL") or DEFAULT_MODELS["QUIVER_BROKER_MODEL"],
+                   reply_model=e.get("QUIVER_REPLY_MODEL") or DEFAULT_MODELS["QUIVER_REPLY_MODEL"],
                    claude_bin=e.get("CLAUDE_BIN") or None,
                    config_dir=e.get("CLAUDE_CONFIG_DIR") or DESK_CONFIG_DIR, cfg=cfg)
 
@@ -118,7 +121,7 @@ class TurnState:
     hold_cards: bool = False
     after: list = field(default_factory=list)
     # The bridge sets approver: ``approve_card`` asks it to decide a card from the owner's own
-    # words (``Bridge.approve_by_words``). Python reads the words; the tool only names them.
+    # words (``Bridge.approve_by_words``). The reader reads the words; the tool only names them.
     approver: Optional[Callable] = None
 
     def start(self, *, chat_id, owner_message_ids, started_at, reacted=()):
@@ -196,15 +199,15 @@ def role_options(runtime: Runtime, *, role: str, server, tool_names: list, syste
     return ClaudeAgentOptions(**kw)
 
 
-def small_job_options(runtime: Runtime, *, system_prompt: str):
-    """The news classifier and the quick reaction: no tools, no MCP server, one turn, no
-    session persistence, and the same hook with an empty allowlist."""
+def small_job_options(runtime: Runtime, *, system_prompt: str, model: Optional[str] = None):
+    """The news classifier, the quick reaction and the reader of typed replies: no tools, no
+    MCP server, one turn, no session persistence, and the same hook with an empty allowlist."""
     from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
     env = _base_env()
     if runtime.config_dir and runtime.config_dir != DESK_CONFIG_DIR and not runtime.config_dir.endswith("claude-config"):
         env["CLAUDE_CONFIG_DIR"] = runtime.config_dir
     kw = dict(system_prompt=system_prompt, tools=[], allowed_tools=[], strict_mcp_config=True,
-              setting_sources=[], max_turns=1, env=env, model=runtime.classifier_model, cwd=runtime.root,
+              setting_sources=[], max_turns=1, env=env, model=model or runtime.classifier_model, cwd=runtime.root,
               permission_mode="bypassPermissions", extra_args={"no-session-persistence": None},
               hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[make_hook(frozenset(), runtime.root)])]})
     if runtime.claude_bin:

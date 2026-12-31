@@ -87,6 +87,7 @@ MODEL_DEFAULTS = {
     "QUIVER_ANALYST_MODEL": "claude-opus-5-5",
     "QUIVER_CLASSIFIER_MODEL": "claude-haiku-5-5",
     "QUIVER_BROKER_MODEL": "claude-sonnet-5-5",
+    "QUIVER_REPLY_MODEL": "claude-opus-5-6",
 }
 DESK_BASE_TOOLS = ("Read", "Grep", "Glob", "WebSearch")
 EDGAR_PROBE = "https://data.sec.gov/submissions/CIK0000320193.json"

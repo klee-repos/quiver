@@ -6,8 +6,9 @@ A = the analyst (worker). The tool server is built per process with closures ove
 the ledger, the outbox, and the network seams.
 
 No tool approves, executes, places or cancels an order by itself. ``approve_card`` names a
-card and an owner message of the turn; the bridge's ``TurnState.approver`` then reads the
-owner's own words in Python (``approvals.handle_words``) and decides, as a tap does. No tool
+card and an owner message of the turn; the bridge's ``TurnState.approver`` then has a reader
+with no tools read the owner's own words, and Python decides (``approvals.handle_words``), as
+for a tap. No tool
 edits a file, runs a shell command, or changes code. A tool may queue a broker ``snapshot``
 job, which can place nothing. ``tests/test_desk_tools_static.py`` enforces these rules.
 
@@ -1512,9 +1513,9 @@ SPECS = {
                     "Do not pass account_number. With job_id, fetch the answer of an earlier call.",
                     _obj({"tool": S, "args": {"type": "object"}, "pages": I, "job_id": I, "wait_seconds": I}, [])),
     "approve_card": ("The owner said yes, do it, no, or cancel to a card in their message of this turn: decide "
-                     "that card now, as their tap would. Name the card and the owner's message id. Python reads "
-                     "the owner's own words and refuses a message that does not plainly say yes or no. Never use "
-                     "it without the owner's words.", _obj({"proposal_id": I, "owner_message_id": I},
+                     "that card now, as their tap would. Name the card and the owner's message id. The owner's "
+                     "own words are read apart from you, and a message that does not plainly say yes or no is "
+                     "refused. Never use it without the owner's words.", _obj({"proposal_id": I, "owner_message_id": I},
                                                             ["proposal_id", "owner_message_id"])),
     "promise_read": ("Before you tell the owner you will come back with the analyst's read on a ticker, call this: "
                   "its next report then comes up first, even when nothing changed. Refused when no analysis of "

@@ -2,9 +2,10 @@
 # Run the full Quiver Desk test suite. One command, one summary, non-zero on any failure.
 #
 #   tests/run_e2e.sh           # every DETERMINISTIC suite (no network, no LLM, no broker)
-#   tests/run_e2e.sh --live    # ALSO the live desk e2e (test_e2e_desk_live.py). It uses the
-#                              #   Claude subscription: it needs CLAUDE_CODE_OAUTH_TOKEN and
-#                              #   CLAUDE_BIN, and it takes a few minutes
+#   tests/run_e2e.sh --live    # ALSO the live desk e2e (test_e2e_desk_live.py) and the reply
+#                               reader on its real model (eval_reply_reader.py). They use the
+#                               Claude subscription: CLAUDE_CODE_OAUTH_TOKEN and CLAUDE_BIN
+#                               for the desk e2e, and a few minutes
 #
 # The live suite runs only with QUIVER_LIVE_E2E=1 (--live sets it); without it the suite skips.
 # Every suite uses a temp ledger. The live state/ledger.db is never touched.
@@ -43,7 +44,7 @@ SUITES=(
   "deploy-units|tests/test_deploy_units.py"  "errlog|tests/test_errlog.py"
   "hoard-signals|tests/test_hoard_signals.py"
 )
-[ "$LIVE" = "1" ] && SUITES+=("e2e-desk-live|tests/test_e2e_desk_live.py")
+[ "$LIVE" = "1" ] && SUITES+=("e2e-desk-live|tests/test_e2e_desk_live.py" "reply-reader-live|tests/eval_reply_reader.py")
 
 echo "================ Quiver test suite ($([ "$LIVE" = "1" ] && echo "incl. LIVE desk" || echo "deterministic only")) ================"
 FAILED=()
@@ -54,7 +55,7 @@ for entry in "${SUITES[@]}"; do
   if [ ! -f "$file" ]; then
     echo "missing: $file" >"$log"
     rc=1
-  elif [ "$name" = "e2e-desk-live" ]; then
+  elif [ "$name" = "e2e-desk-live" ] || [ "$name" = "reply-reader-live" ]; then
     # The live path: QUIVER_LIVE_E2E=1 makes its real Claude cases run.
     QUIVER_LIVE_E2E=1 "$PY" "$file" >"$log" 2>&1
     rc=$?

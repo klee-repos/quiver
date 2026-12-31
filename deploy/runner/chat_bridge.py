@@ -125,12 +125,13 @@ class DeskTools(Toolbox):
     memory_tools = True
 
     def __init__(self, *, runtime, secrets, led=None, transport=None, box=None, page=None, log_path=None,
-                 lines: Lines | None = None, deny_tools: bool = False, dry: bool = False):
+                 lines: Lines | None = None, deny_tools: bool = False, dry: bool = False, read_reply=None):
         super().__init__()
         from lib.desk import agent, outbox
         from lib.desk import tools as dtools
         from lib.ledger import Ledger
         self.runtime = runtime
+        self.read_reply = read_reply
         self.secrets = secrets
         self.led = led or Ledger(runtime.ledger_db)
         self.owner_ids = set(secrets.owner_ids)
@@ -723,16 +724,28 @@ class DeskTools(Toolbox):
             self.box.set_label(p["tg_message_id"], label)
 
     # --- decisions in words ---------------------------------------------------------
+    def _read(self, text, cards) -> dict:
+        """What the owner's message says about ``cards``: ``reading.read_reply``."""
+        if self.read_reply is not None:
+            return self.read_reply(text, cards)
+        from lib.desk import reading
+        return reading.read_reply(self.runtime, text, cards)
+
     def decide_words(self, msg) -> bool:
-        """A typed "yes, approve" or "cancel" on a card; Python reads the words
-        (``approvals.handle_words``). A message that is only the decision ends here: a
-        reaction and no desk turn. A message with more in it is decided here, then the desk
-        answers the rest. Returns True when the desk has nothing left to answer. In a private
-        chat the chat id is the owner's user id (telegrammar ``authorised``)."""
-        from lib.desk import approvals, store
-        res = approvals.handle_words(self.led, self.runtime.cfg, chat_id=msg.chat_id,
-                                     owner_message_id=int(msg.message_id), from_id=msg.chat_id,
-                                     owner_ids=self.owner_ids, reply_to=msg.reply_to_id)
+        """A typed "yes, approve" or "cancel" on a card (``approvals.handle_words``). A message
+        that is only the decision ends here: a reaction and no desk turn. A message with more
+        in it is decided here, then the desk answers the rest. Returns True when the desk has
+        nothing left to answer. In a private chat the chat id is the owner's user id
+        (telegrammar ``authorised``)."""
+        from lib.desk import approvals, reading, store
+        try:
+            res = approvals.handle_words(self.led, self.runtime.cfg, chat_id=msg.chat_id,
+                                         owner_message_id=int(msg.message_id), from_id=msg.chat_id,
+                                         owner_ids=self.owner_ids, read=self._read, reply_to=msg.reply_to_id)
+        except reading.Unread as e:
+            # Nothing is decided. The desk turn runs, and its approve_card reads it again.
+            self.log({"event": "words_unread", "error": str(e)[:500]})
+            return False
         if res is None:
             return False
         self.last_owner_wall = store.now_iso()
@@ -740,7 +753,7 @@ class DeskTools(Toolbox):
             self._after_decision(res, res.get("card_message_id"))
         finally:
             self.last_tap_at = self.wall()
-        pure = approvals.words_intent(msg.text).get("pure")
+        pure = res.get("pure")
         self.log({"event": "words_decision", "pure": pure,
                   "result": {k: res.get(k) for k in ("answer", "ok", "proposal_id", "intent")}})
         if not pure:
@@ -755,14 +768,20 @@ class DeskTools(Toolbox):
 
     def approve_by_words(self, proposal_id, owner_message_id) -> dict:
         """The desk's ``approve_card`` tool, on the chat's tool thread. The desk names the card
-        and the owner message; Python checks that the message is the owner's, in this turn,
-        and says yes (or no) in its own words. Returns what the tool tells the desk."""
-        from lib.desk import approvals
+        and the owner message. Python checks that the message is the owner's, in this turn, and
+        the reader that it says yes (or no) to that card. Returns what the tool tells the desk."""
+        from lib.desk import approvals, reading
         if int(owner_message_id) not in (self.ts.owner_message_ids or []):
             return {"ok": False, "error": f"message {owner_message_id} is not an owner message of this turn"}
-        res = approvals.handle_words(self.led, self.runtime.cfg, chat_id=self.chat_id,
-                                     owner_message_id=int(owner_message_id), from_id=self.chat_id,
-                                     owner_ids=self.owner_ids, proposal_id=int(proposal_id), from_desk=True)
+        try:
+            res = approvals.handle_words(self.led, self.runtime.cfg, chat_id=self.chat_id,
+                                         owner_message_id=int(owner_message_id), from_id=self.chat_id,
+                                         owner_ids=self.owner_ids, read=self._read,
+                                         proposal_id=int(proposal_id), from_desk=True)
+        except reading.Unread as e:
+            self.log({"event": "words_unread", "via": "desk", "error": str(e)[:500]})
+            return {"ok": False, "error": "the reply could not be read just now, so nothing is decided; "
+                                          "ask the owner to tap the button on the card"}
         if res is None:
             return {"ok": False, "error": "the owner's message does not say yes or no to a card in plain words; "
                                           "ask them in one short line"}
@@ -867,7 +886,7 @@ class _Sink:
 
 def build(runtime, secrets, *, telegram=True, led=None, transport=None, page=None, log_path=None,
           state_dir=None, api=None, claude_bin=None, wall=time.time, deny_tools=False, dry=False,
-          agent_runtime=None, tap_stale_s=OFFLINE_TAP_S, peek_every_s=2.0, react_model=None):
+          agent_runtime=None, tap_stale_s=OFFLINE_TAP_S, peek_every_s=2.0, react_model=None, read_reply=None):
     """The one builder of ``run`` and ``ask``: the same Config, DeskTools and ClaudeCLI.
     ``telegram=None`` makes a terminal chat (``ask``). Returns the Chat; ``chat.tools`` is
     the DeskTools and ``chat.sink`` the trace sink."""
@@ -877,7 +896,7 @@ def build(runtime, secrets, *, telegram=True, led=None, transport=None, page=Non
     led = led or Ledger(runtime.ledger_db)
     lines = Lines(not_authorized=NOT_AUTHORIZED, stop_done=STOP_OWNER, stop_idle=STOP_IDLE)
     tools = DeskTools(runtime=runtime, secrets=secrets, led=led, transport=transport, page=page,
-                      log_path=log_path, lines=lines, deny_tools=deny_tools, dry=dry)
+                      log_path=log_path, lines=lines, deny_tools=deny_tools, dry=dry, read_reply=read_reply)
 
     def offset_load():
         v = tools.state("tg_offset")

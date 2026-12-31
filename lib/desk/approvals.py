@@ -27,7 +27,6 @@ messages, the follow-up cards, and the broker trigger.
 from __future__ import annotations
 
 import os
-import re
 from typing import Optional
 
 from lib import market
@@ -338,117 +337,13 @@ def _confirm_change(led, cfg: Config, prop: dict, from_id, now_dt, yf_price_fn) 
 
 # --- a decision in the owner's own words ------------------------------------------------
 #
-# A typed reply decides a card like a tap does. Python reads the owner's stored message and
-# decides the intent; a model never does. The bridge runs ``handle_words`` on each owner
-# message before the desk turn, and the desk's ``approve_card`` tool reaches it only through
-# ``Bridge.approve_by_words``, with the id of an owner message of the current turn. Either way
-# the owner's own text must say yes (or no), with no "but", "wait" or question in it, and the
-# card must be in the chat before that message. The checks after that are the tap's checks 2
-# to 6.
-
-_YES = {"yes", "yeah", "yea", "yep", "yup", "y", "ok", "okay", "k", "kk", "sure", "go", "do", "send", "place",
-        "lgtm", "approve", "approved", "confirm", "confirmed", "execute", "👍", "✅", "👌"}
-_STRONG_YES = {"approve", "approved", "confirm", "confirmed", "execute"}
-# "ok" or "sure" alone often means "I hear you". The bridge decides on it only when another
-# yes word comes with it ("ok send it"); the desk's approve_card may still use it.
-_SOFT_YES = {"ok", "okay", "k", "kk", "sure", "👌"}
-_NO = {"no", "nope", "nah", "n", "reject", "rejected", "cancel", "cancelled", "canceled", "kill", "❌", "👎"}
-_STRONG_NO = {"reject", "rejected", "cancel", "cancelled", "canceled", "kill"}
-# A word that turns a yes into a condition or a change: the desk reads such a message.
-_HEDGE = {"not", "dont", "don't", "never", "wait", "hold", "but", "except", "without", "drop", "instead", "change",
-          "less", "more", "only", "if", "unless", "first", "after", "before", "later", "tomorrow", "maybe",
-          "half", "smaller", "bigger", "skip", "remove", "keep"}
-_FILLER = {"it", "that", "this", "one", "the", "card", "trade", "order", "orders", "please", "pls", "plz", "now",
-           "ahead", "lets", "let's", "sounds", "good", "great", "perfect", "fine", "thanks", "thank", "you", "ty",
-           "and", "all", "them", "both", "on", "for", "me", "i", "is", "a", "just", "go", "do", "send", "it's",
-           "its", "fucking", "fuckin", "fuck", "rebalance", "buy", "sell", "sure", "hell", "yes", "already", "man",
-           "dude", "bro", "sir", "so", "then", "right", "away", "asap", "everything", "whole", "thing", "lol",
-           "cool", "nice", "alright", "aight", "got", "with", "to", "go-ahead"}
-_TOKEN = re.compile(r"#?\d+|[a-z']+|[^\w\s#]", re.UNICODE)
-# Any mark a keyboard gives for an apostrophe, inside a word ("don\u2019t", "don`t").
-_APOSTROPHE = re.compile("(?<=[a-z])[\u2018\u2019\u201b\u02bc\u2032\u00b4\u0060\uff07](?=[a-z])")
-# A yes sends money, so any of these, or a word that ends in "n't", stops it.
-_NEGATIONS = {"cant", "cannot", "wont", "didnt", "doesnt", "isnt", "havent", "shouldnt", "wouldnt", "couldnt",
-              "arent", "aint", "wasnt", "werent", "hasnt", "hadnt", "mustnt", "neednt", "donot", "dnt"}
-# The words that can stand between a negation and the verb that it negates. They add force
-# only: "wouldnt just cancel", "cant fucking cancel", "don't you ever, ever cancel". A comma
-# can part a repeat of "ever" only: "I can't, just cancel it" asks for the cancel.
-_FORCE = (r"(?:want[ \t]+to|wanna|try[ \t]+(?:to|and)|dare(?:[ \t]+to)?|under[ \t]+any[ \t]+circumstances"
-          r"|just|ever(?:,[ \t]+ever)*|even|yet|still|actually|really|literally|seriously|absolutely|totally"
-          r"|definitely|accidentally|fucking|fuckin|fking|effing|f[*#]+(?:ing|in|k)?|freaking|frickin|fricking"
-          r"|damn|goddamn|goddam|bloody)")
-_VERB = r"(?:cancel|reject|kill)"
-_THEN_NO = r"(?:[ \t]+" + _FORCE + r")*[ \t]+" + _VERB
-# The words that name the order.
-_ORDER = r"(?:it|that|this|them|#?\d+|(?:the|that|this|my)[ \t]+(?:order|trade|card|one))"
-# "or" carries a negation to the next verb: "wouldnt cancel it or kill it". Only words that
-# name the order can stand between: "didnt cancel so fix it or kill it" asks for the kill.
-_OR_NO = (r"(?:\w*(?:[ \t]+(?:" + _ORDER + r"|the|order|trade|card)\b)*[ \t]*,?"
-          r"[ \t]*\bn?or" + _THEN_NO + r")*")
-# "don't actually want it cancelled", "didn't get that cancelled", "don't want it to cancel".
-_DONE_NO = (r"(?:[ \t]+" + _FORCE + r")*[ \t]+(?:(?:want|need|have|get|see)[ \t]+" + _ORDER
-            + r"(?:[ \t]+(?:to[ \t]+)?(?:be|get))?[ \t]+(?:cancell?ed|killed|rejected)"
-            r"|(?:want|need)[ \t]+" + _ORDER + r"[ \t]+to[ \t]+" + _VERB + r")")
-# "wouldn't", "shouldn't", "mustn't", "no need" and "nobody" advise against the cancel, whatever
-# stands between them and it. The other negations often start a complaint that then asks for it
-# ("it didnt cancel so kill it").
-_ADVISED_NO = (r"(?:\b(?:would|should|must)n'?t|\bno[ \t]+(?:need|reason|point|one)|\bnobody)\b"
-               r"[^,.;:!\n]*\b" + _VERB + r"\b")
-# A no sends nothing, and may give its reason ("cancel it, I can't afford that"): only a
-# negation of the cancel itself stops it.
-_NEGATED_NO = re.compile(_ADVISED_NO + _OR_NO + r"|\b" + _VERB + r"[ \t]+nothing\b|(?:n't|\b(?:" + "|".join(sorted(_NEGATIONS)) + r"))(?:" + _THEN_NO + _OR_NO
-                         + r"|" + _DONE_NO + r")")
-# "don't" is a hedge word, so the message cancels nothing. The wordings below ask for the cancel
-# all the same: "why don't you", and a reason, then the cancel ("I don't like it, cancel it",
-# "don't want it cancel it"). One that is missing here cancels nothing, which the owner can say
-# again. A list of ways to forbid cancelled the order on each way it missed.
-_REASON = (r"(?:want|need)[ \t]+(?:it|this|that)(?:[ \t]+any[ \t]?more)?|have[ \t]+the[ \t]+money"
-           r"|(?:like|trust)[ \t]+(?:it|this|that)|just[ \t]+sit[ \t]+there|even[ \t]+care|think[ \t]+so")
-_DONT_ASKS = re.compile(
-    r"\bwhy[ \t]+(?:the[ \t]+(?:hell|fuck)[ \t]+)?don't[ \t]+(?:you|u|we|ya|yall|y'all)\b"
-    r"|\bdon't[ \t]+you[ \t]+think[ \t]+(?:you|u|we)[ \t]+should\b"
-    # The reason runs straight into the cancel.
-    r"|\bdon't[ \t]+(?:" + _REASON + r")(?=[ \t]+" + _VERB + r"\b)"
-    # The reason is a clause of its own: no cancel in it, then a comma or the end.
-    r"|\bdon't[ \t]+(?:(?:even|really|actually)[ \t]+)?(?:want|need|like|trust|care|have|think|understand|believe)\b"
-    r"(?:(?!\b" + _VERB + r")[^,.;:!\n])*(?=[,.;:!\n]|$)"
-    r"|\bdon't(?=,[ \t]*just[ \t]+" + _VERB + r"\b)")
-
-
-def words_intent(text: str) -> dict:
-    """Read a decision from the owner's own words. Returns ``{"intent": "approve"|"reject"|
-    None, "strong": bool, "pure": bool, "numbers": [int]}``. ``pure`` is True when the message
-    holds only decision words, filler and card numbers. A question, a hedge word, or a yes
-    and a no together give no intent. So does a negated yes, or a negated cancel with no plain
-    one beside it."""
-    # A phone's "don\u2019t" and a keyboard's "don't" read alike.
-    raw = _APOSTROPHE.sub("'", str(text or "").strip().lower())
-    toks = [t for t in _TOKEN.findall(raw) if t.strip() and t not in {".", ",", "!", ":", ";", "-", "—"}]
-    nums = [int(t.lstrip("#")) for t in toks if t.lstrip("#").isdigit()]
-    words = [t for t in toks if not t.lstrip("#").isdigit()]
-    out = {"intent": None, "strong": False, "pure": False, "numbers": nums}
-    if not words or "?" in raw or len(words) > 14:
-        return out
-    yes = {w for w in words if w in _YES}
-    no = {w for w in words if w in _NO}
-    hedged = _DONT_ASKS.sub(" ", raw) if no and not yes else raw
-    if bool(yes) == bool(no) or any(w in _HEDGE for w in _TOKEN.findall(hedged)):
-        return out
-    if yes and any(w.endswith("n't") or w in _NEGATIONS for w in _TOKEN.findall(raw)):
-        return out
-    # A plain cancel beside the negated one ("it hasnt cancelled, cancel it") is still a cancel.
-    rest, negated = _NEGATED_NO.subn(" ", raw)
-    if no and negated and _STRONG_NO.isdisjoint(_TOKEN.findall(rest)):
-        return out
-    extra = [w for w in words if w not in _YES and w not in _NO and w not in _FILLER]
-    out["pure"] = not extra
-    if yes:
-        out["intent"], out["strong"] = "approve", bool(yes & _STRONG_YES)
-    else:
-        out["intent"], out["strong"] = "reject", bool(no & _STRONG_NO)
-    if not out["pure"] and not out["strong"]:
-        out["intent"] = None
-    return out
+# A typed reply decides a card like a tap does. A reader (``reading.read_reply``: a model call
+# of its own, with no tools) says what the owner's stored message means: approve, reject or
+# neither, which card it names, and how plainly. Python decides what that does. The bridge
+# runs ``handle_words`` on each owner message before the desk turn, and the desk's
+# ``approve_card`` tool reaches it only through ``Bridge.approve_by_words``, with the id of an
+# owner message of the current turn. The card must be open and in the chat before that
+# message. The checks after that are the tap's checks 2 to 6.
 
 
 def _owner_message(conn, chat_id, message_id) -> Optional[dict]:
@@ -478,62 +373,89 @@ def _word_targets(conn, intent: str, owner_mid: int, now: str) -> list:
     return rows
 
 
-def handle_words(led, cfg: Config, *, chat_id, owner_message_id, from_id, owner_ids, proposal_id=None,
-                 reply_to=None, from_desk: bool = False, now_dt=None, yf_price_fn=None) -> Optional[dict]:
-    """Decide a card from the owner's typed reply. Returns None when the message is not a
-    decision Python can read (the desk reads it as talk), else a result like ``handle_tap``
-    with ``card_message_id`` (the card to relabel) and ``by_words`` set.
+def _card_facts(led, conn, prop: dict) -> dict:
+    """What the reader may know of a card: fields that Python validated, never a model's prose."""
+    out = {"card": prop["id"], "type": prop["kind"],
+           "status": "waiting for an answer" if prop["state"] == "pending"
+                     else "approved, goes to the broker at the open"}
+    if prop["kind"] == "trade":
+        out["orders"] = [{"side": o["side"], "ticker": o["ticker"], "dollars": o["dollar_amount"],
+                          "shares": o["quantity"]} for o in led.legs(prop["id"], conn)]
+    else:
+        change = (store.loads(prop["payload_json"], {}) or {}).get("change") or {}
+        out["change"] = {k: change[k] for k in ("kind", "ticker", "target_weight", "key", "value", "old")
+                         if k in change}
+        if change.get("changes"):
+            out["change"]["tickers"] = [c["ticker"] for c in change["changes"]]
+    return out
 
-    From the bridge (``from_desk`` False) a weak word ("yes", "ok", "no") decides only when
-    the card is the last thing the desk sent: a desk message after the card may have asked
-    something else. From the desk's ``approve_card`` the desk names the card, so the weak
-    word counts; Python still needs the yes in the owner's own text."""
-    now_dt = now_dt or store.utc_now()
-    now = store.iso(now_dt)
+
+def handle_words(led, cfg: Config, *, chat_id, owner_message_id, from_id, owner_ids, read, proposal_id=None,
+                 reply_to=None, from_desk: bool = False, now_dt=None, yf_price_fn=None) -> Optional[dict]:
+    """Decide a card from the owner's typed reply. ``read(text, cards)`` is the reader. Returns
+    None when the message is not a decision (the desk reads it as talk), else a result like
+    ``handle_tap`` with ``card_message_id`` (the card to relabel), ``by_words``, ``intent`` and
+    ``pure`` (nothing in the message needs an answer besides the decision). Raises what
+    ``read`` raises.
+
+    From the bridge (``from_desk`` False) a reply that neither names the act nor the card
+    ("yes", "ok", "do it") decides only when the card is the last thing the desk sent: a desk
+    message after the card may have asked something else. A mere "ok" or "sure" approves
+    nothing there. From the desk's ``approve_card`` the desk names the card."""
     if str(from_id) not in {str(x) for x in (owner_ids or ())}:
         return None
+    before = store.iso(now_dt or store.utc_now())
     with led.connect() as conn:
         msg = _owner_message(conn, chat_id, owner_message_id)
         if msg is None:
             return None
-        intent = words_intent(msg["text"])
-        if intent["intent"] is None:
+        # A no can mean every card that a yes can, and the held ones.
+        cards = [_card_facts(led, conn, c) for c in _word_targets(conn, "reject", owner_message_id, before)]
+    if not cards:
+        if proposal_id is None:
             return None
-        cands = _word_targets(conn, intent["intent"], owner_message_id, now)
+        return _result(f"#{proposal_id} is not a card open in the chat before that message.",
+                       proposal_id=int(proposal_id), by_words=True, refused=True)
+    # No database handle is open while the model reads.
+    said = read(msg["text"], cards)
+    intent = said["decision"]
+    if intent == "none":
+        return None
+    now_dt = now_dt or store.utc_now()
+    now = store.iso(now_dt)
+    with led.connect() as conn:
+        cands = _word_targets(conn, intent, owner_message_id, now)
         by_id = {c["id"]: c for c in cands}
+        named = said["card"]
         target = None
-        named = [n for n in intent["numbers"] if n in by_id]
         if proposal_id is not None:
             target = by_id.get(int(proposal_id))
             if target is None:
                 return _result(f"#{proposal_id} is not a card open in the chat before that message.",
                                proposal_id=int(proposal_id), by_words=True, refused=True)
-        elif len(set(named)) == 1:
-            target = by_id[named[0]]
-        elif intent["numbers"]:
-            return None
+            if named is not None and named != target["id"]:
+                return None
+        elif named is not None:
+            target = by_id.get(named)
         elif reply_to is not None:
             target = next((c for c in cands if int(c["tg_message_id"]) == int(reply_to)), None)
         elif len(cands) == 1:
             target = cands[0]
         if target is None:
             return None
-        if not from_desk and not intent["strong"] and not named:
-            # A weak word: the card must be the desk's last word in the chat.
-            later = conn.execute("SELECT 1 FROM chat_messages WHERE role='desk' AND source='chat' AND chat_id=? "
-                                 "AND tg_message_id > ? AND tg_message_id < ? LIMIT 1",
-                                 (str(chat_id), int(target["tg_message_id"]), int(owner_message_id))).fetchone()
-            if later:
+        if not from_desk and said["strength"] != "explicit":
+            if not said["only_decision"] or (intent == "approve" and said["strength"] == "soft"):
                 return None
-        if not from_desk and not intent["pure"] and not intent["strong"]:
-            return None
-        if not from_desk and intent["intent"] == "approve" and not intent["strong"]:
-            words_ = set(_TOKEN.findall(str(msg["text"] or "").lower()))
-            if not (words_ & (_YES - _SOFT_YES)):
-                return None
+            if named is None:
+                # The card must be the desk's last word in the chat.
+                later = conn.execute("SELECT 1 FROM chat_messages WHERE role='desk' AND source='chat' "
+                                     "AND chat_id=? AND tg_message_id > ? AND tg_message_id < ? LIMIT 1",
+                                     (str(chat_id), int(target["tg_message_id"]), int(owner_message_id))).fetchone()
+                if later:
+                    return None
     pid = target["id"]
     card_mid = target["tg_message_id"]
-    if intent["intent"] == "reject":
+    if intent == "reject":
         if target["state"] == "approved":
             res = _cancel_held(led, target, from_id, now)
             if res is None:
@@ -571,5 +493,6 @@ def handle_words(led, cfg: Config, *, chat_id, owner_message_id, from_id, owner_
             res["messages"] = [f"#{pid}: {res.get('answer')}."]
     res["card_message_id"] = card_mid
     res["by_words"] = True
-    res["intent"] = intent["intent"]
+    res["intent"] = intent
+    res["pure"] = said["only_decision"]
     return res

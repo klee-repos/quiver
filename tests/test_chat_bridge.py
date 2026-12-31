@@ -103,6 +103,22 @@ class World:
     pass
 
 
+# The reader of typed replies is a model: this suite gives its answer. Any other text is talk.
+def _said(decision, strength="explicit", only=True):
+    return {"decision": decision, "card": None, "strength": strength, "only_decision": only}
+
+
+READS = {"yes, approve": _said("approve"), "approve it, and what about NVDA": _said("approve", only=False),
+         "ok do it": _said("approve", "plain")}
+
+
+def fake_read(text, cards):
+    if text == "reader is down":
+        from lib.desk import reading
+        raise reading.Unread("the call failed")
+    return READS.get(text, _said("none", "soft", only=False))
+
+
 def make_chat(w, *, page=True):
     rt = agent.Runtime.from_env()
     sec = agent.Secrets(telegram_bot_token=TOKEN, telegram_allowed_chat_ids=str(OWNER))
@@ -110,7 +126,7 @@ def make_chat(w, *, page=True):
                              wall=lambda: w.fc.now.timestamp(), state_dir=w.root.path / "state" / "chat",
                              page=(lambda *a: w.pages.append(a)) if page else None,
                              log_path=w.root.path / "logs" / "desk" / "bridge.log", peek_every_s=0.2,
-                             react_model="off")
+                             react_model="off", read_reply=fake_read)
     chat.tools.box.clock = w.boxclk.monotonic
     chat.tools.box.sleep = w.boxclk.sleep
     chat._start_step()
@@ -1307,6 +1323,24 @@ def case_words():
         r.eq("words: ... the card stays pending", prop_state(w, prop["id"]), "pending")
 
 
+def case_words_reader_down():
+    """A reply that cannot be read decides nothing; the desk turn runs and is told why."""
+    with world(seeded=True) as w:
+        prop = make_card(w)
+        mid = next_mid(w)
+        plan(w, {"match": "reader is down", "calls": [
+            {"tool": "approve_card", "args": {"proposal_id": prop["id"], "owner_message_id": mid}}],
+            "say": "Tap the button."})
+        fresh_poll(w)
+        push(w, "reader is down")
+        poll(w)
+        res = tool_results(w, "approve_card")
+        r.ok("words: with the reader down approve_card says so", res and res[0]["is_error"]
+             and "could not be read" in str(res[0]["result"]), res)
+        r.eq("words: ... one desk turn, the card stays pending", (len(prompts(w)), prop_state(w, prop["id"])),
+             (1, "pending"))
+
+
 def case_words_refused_reaction():
     """A refused typed decision during a turn ends with 🤔; the reactor does not replace it."""
     with world(seeded=True) as w:
@@ -1465,6 +1499,7 @@ CASES = [
     ("agenda_review_fixes", case_agenda_review_fixes),
     ("card_last", case_card_last),
     ("words", case_words),
+    ("words_reader_down", case_words_reader_down),
     ("words_refused_reaction", case_words_refused_reaction),
     ("unconsumed_during_turn", case_unconsumed_during_turn),
     ("trace_sink", case_trace_sink),

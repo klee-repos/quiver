@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_fakes import (REPO, FakeClock, FakePrices, Results, seed_desk, snapshot,  # noqa: E402
                         temp_root, TEST_BOOK)
 
-from lib.desk import approvals, outbox, proposals, store  # noqa: E402
+from lib.desk import agent, approvals, outbox, proposals, reading, store  # noqa: E402
 from lib.ledger import Ledger  # noqa: E402
 
 r = Results("desk-approvals")
@@ -956,183 +956,35 @@ def _desk_says(root, text, mid, when="2026-08-05T14:00:30Z"):
         store.insert_desk_message(conn, chat_id=CHAT, text=text, source="chat", now=when, tg_message_id=mid)
 
 
+# The reader is a model, so this suite gives its answer for each text and tests what Python does
+# with it. tests/eval_reply_reader.py runs the real reader over the phrases.
+def said(decision, strength="plain", card=None, only=True):
+    return {"decision": decision, "card": card, "strength": strength, "only_decision": only}
+
+
+NONE = said("none", "soft", only=False)
+READS = {"yes, approve": said("approve", "explicit"), "approve": said("approve", "explicit"),
+         "yes approve": said("approve", "explicit"), "yes": said("approve"), "ok do it": said("approve"),
+         "yes but drop CEG": NONE, "approve?": NONE, "show me the card": NONE, "what do you think of NVDA": NONE,
+         "no": said("reject"), "cancel it": said("reject", "explicit"),
+         "cancel it, I can't afford that": said("reject", "explicit", only=False),
+         "please don\u2019t cancel it, that cancel was a typo": NONE}
+SEEN = []  # (text, cards) of each call to the fake reader
+
+
+def fake_read(text, cards):
+    SEEN.append((text, cards))
+    return READS[text]  # a KeyError is a text that this suite gave no answer for
+
+
 def words(root, mid, now_dt, **kw):
     kw.setdefault("from_id", OWNER)
+    kw.setdefault("read", fake_read)
     return approvals.handle_words(root.led(), root.cfg(), chat_id=CHAT, owner_message_id=mid,
                                   owner_ids=[OWNER], now_dt=now_dt, **kw)
 
 
 def case_words():
-    # The parser: Python, not a model, reads the owner's words.
-    for text, intent, pure in (("yes, approve", "approve", True), ("Yes", "approve", True),
-                               ("approve #51", "approve", True), ("do it", "approve", True),
-                               ("ok send it", "approve", True), ("yes, approve, fucking do it", "approve", True),
-                               ("approve it and what about NVDA", "approve", False), ("no", "reject", True),
-                               ("cancel 51", "reject", True), ("yes but drop CEG", None, False),
-                               ("yes?", None, False), ("no wait", None, False), ("don't approve", None, False),
-                               ("Show it to me", None, False), ("Do you need me to review something", None, False),
-                               ("yes and no", None, False), ("sure, tell me more about it", None, False),
-                               ("don\u2019t approve", None, False), ("don\u2019t execute that", None, False),
-                               ("can't approve", None, False), ("I didn\u2019t approve that", None, False),
-                               ("won't confirm yet", None, False), ("I cannot approve", None, False),
-                               ("don\u2019t cancel", None, False), ("I don\u2019t want to cancel", None, False),
-                               ("cancel it, I can't afford that", "reject", False),
-                               ("cancel that order, it doesn\u2019t look right", "reject", False),
-                               ("I can't afford that, cancel it", "reject", False),
-                               ("kill it, this isn't what I want", "reject", False),
-                               ("reject it, I won\u2019t pay that", "reject", False),
-                               # Other marks and spellings a phone gives for "not".
-                               ("don\u00b4t approve", None, False), ("don`t execute", None, False),
-                               ("don\u2018t confirm", None, False), ("don\u02bct approve", None, False),
-                               ("don\u2032t approve", None, False), ("cant approve", None, False),
-                               ("wouldnt approve", None, False), ("couldnt approve", None, False),
-                               ("aint gonna approve", None, False), ("wasnt approved", None, False),
-                               ("cant cancel", None, False),
-                               # Without its apostrophe, a negated cancel is still negated.
-                               ("I wouldnt cancel that", None, False), ("you shouldnt cancel it", None, False),
-                               ("dnt cancel", None, False), ("didnt want to cancel", None, False),
-                               ("cant you cancel it", "reject", False), ("you mustnt cancel it", None, False),
-                               ("no I wouldnt cancel that", None, False),
-                               # Every negated cancel is set aside, not only the first one.
-                               ("I wouldnt cancel it, you shouldnt cancel it", None, False),
-                               # A complaint that names the cancel, then asks for it, is a plea.
-                               ("it hasnt cancelled yet, cancel it", "reject", False),
-                               ("it hasn\u2019t cancelled yet, cancel it", "reject", False),
-                               ("you didnt cancel it, cancel it now", "reject", False),
-                               ("cancel 51 it isnt cancelled", "reject", False),
-                               # A plea to cancel, and a new line, are not a negated cancel.
-                               ("sorry I can't please cancel", "reject", False),
-                               ("I can\u2019t\ncancel it", "reject", False),
-                               ("cancel it, I don\u2019t want it", "reject", False),
-                               # A plea to keep the order stays one with a phone's apostrophe.
-                               ("don\u2019t cancel it, that cancel was a typo", None, False),
-                               ("don\u2019t cancel or reject it", None, False),
-                               ("please don\u2019t ever cancel it, that cancel was a typo", None, False),
-                               ("don\u2019t reject it, that reject was a typo", None, False),
-                               ("don\u2019t kill it, that cancel was a typo", None, False),
-                               ("it hasn\u2019t cancelled, I don\u2019t want it, cancel it", "reject", False),
-                               # The words that may stand between "not" and the cancel, after any negation.
-                               ("I wouldnt just cancel it", None, False), ("you shouldnt ever reject it", None, False),
-                               ("I didnt wanna kill it", None, False),
-                               ("don\u2019t just cancel it, that cancel was a typo", None, False),
-                               ("don\u2019t wanna cancel it, that cancel was a typo", None, False),
-                               ("don\u2019t want to cancel it, that cancel was a typo", None, False),
-                               # "don't" forbids the cancel, whatever adds force to it.
-                               ("don\u2019t fucking cancel it", None, False),
-                               ("don\u2019t actually cancel it", None, False),
-                               ("don\u2019t even cancel it", None, False),
-                               ("don\u2019t you cancel it", None, False),
-                               ("don\u2019t you dare cancel it", None, False),
-                               ("don\u2019t you fucking dare cancel it", None, False),
-                               ("please don\u2019t let it cancel", None, False),
-                               ("don\u2019t let that get cancelled", None, False),
-                               ("I don\u2019t want you to cancel it", None, False),
-                               ("I don\u2019t want it cancelled", None, False),
-                               ("I don\u2019t want that order to be canceled", None, False),
-                               # The same "don't" before another wish asks for the cancel.
-                               ("I don\u2019t want it anymore cancel it", "reject", False),
-                               ("I don\u2019t want it cancel it", "reject", False),
-                               ("don\u2019t need this kill it", "reject", False),
-                               ("why don\u2019t you just cancel it", "reject", False),
-                               ("why the hell don\u2019t you cancel it", "reject", False),
-                               ("don\u2019t you think you should cancel it", "reject", False),
-                               # Emphasis after any negation changes nothing.
-                               ("I wouldnt fucking cancel it", None, False),
-                               ("you shouldn\u2019t actually cancel it", None, False),
-                               ("I wouldn\u2019t dare cancel it", None, False),
-                               ("it wont even cancel, kill it", "reject", False),
-                               # One negation covers both verbs that "or" joins.
-                               ("I wouldn't cancel or kill it", None, False),
-                               ("I wouldnt cancel or reject that", None, False),
-                               ("I wouldn\u2019t cancel that order, or reject it", None, False),
-                               ("you shouldnt cancel it nor even kill it", None, False),
-                               ("it hasnt cancelled, cancel or kill it", "reject", False),
-                               # "or" after another request joins nothing to the negation.
-                               ("it didnt cancel so fix it or kill it", "reject", False),
-                               ("you didnt cancel it try again or kill it", "reject", False),
-                               ("it wasnt cancelled, cancel it or else", "reject", False),
-                               # Other words of force, a repeat after a comma, and other ways to forbid.
-                               ("don\u2019t freaking cancel it", None, False),
-                               ("don\u2019t you frickin dare cancel it", None, False),
-                               ("don\u2019t goddamn cancel it", None, False),
-                               ("don\u2019t you bloody cancel it", None, False),
-                               ("don\u2019t f*ing cancel it", None, False),
-                               ("don\u2019t literally cancel it", None, False),
-                               ("don\u2019t accidentally cancel it", None, False),
-                               ("don\u2019t under any circumstances cancel it", None, False),
-                               ("don\u2019t you ever, ever cancel it", None, False),
-                               ("don\u2019t dare to cancel it", None, False),
-                               ("don\u2019t ya dare cancel it", None, False),
-                               ("don\u2019t go cancel it", None, False),
-                               ("don\u2019t let the order cancel", None, False),
-                               ("don\u2019t let this one get cancelled", None, False),
-                               ("don\u2019t have it cancelled", None, False),
-                               ("I didn\u2019t want it cancelled", None, False),
-                               ("you didnt get it cancelled, kill it", "reject", False),
-                               # Another verb or a comma before the cancel still asks for it.
-                               ("I don\u2019t have the money cancel it", "reject", False),
-                               ("don\u2019t just sit there cancel it", "reject", False),
-                               ("I don\u2019t even care cancel it", "reject", False),
-                               ("I can\u2019t even, cancel it", "reject", False),
-                               # More ordinary ways to say "keep it".
-                               ("I don\u2019t actually want it cancelled", None, False),
-                               ("I don\u2019t even want my order cancelled", None, False),
-                               ("I don\u2019t want it to cancel", None, False),
-                               ("I don\u2019t need it cancelled", None, False),
-                               ("I don\u2019t want to see it cancelled", None, False),
-                               ("I don\u2019t need you to cancel it", None, False),
-                               ("don\u2019t let anyone cancel it", None, False),
-                               ("don\u2019t hit cancel", None, False),
-                               ("don\u2019t, under any circumstances, cancel it", None, False),
-                               ("I don\u2019t think you should cancel it", None, False),
-                               # A comma or another wish still parts "don't" from the cancel.
-                               ("I don\u2019t need this, cancel it", "reject", False),
-                               ("I don\u2019t want it to, cancel it", "reject", False),
-                               ("I don\u2019t think so cancel it", "reject", False),
-                               ("you didnt get it to cancel", "reject", False),
-                               ("no don\u2019t, just cancel it", "reject", False),
-                               # A "don't" that nobody listed keeps the order, whatever stands after it.
-                               ("don\u2019t press cancel", None, False),
-                               ("don\u2019t turn around and cancel it", None, False),
-                               ("don\u2019t auto cancel it", None, False),
-                               ("don\u2019t then cancel it", None, False),
-                               ("don\u2019t necessarily cancel it", None, False),
-                               ("don\u2019t feel like you have to cancel it", None, False),
-                               ("don\u2019t please cancel it", None, False),
-                               ("don\u2019t auto cancel it, that cancel was a typo", None, False),
-                               ("I wouldnt cancel that one or kill it", None, False),
-                               ("I wouldn\u2019t cancel my order or kill it", None, False),
-                               # "why don't" asks, however "you" is spelt.
-                               ("why don\u2019t ya cancel it", "reject", False),
-                               ("why don\u2019t y'all cancel it", "reject", False),
-                               # A reason, then the cancel, with either apostrophe.
-                               ("I don\u2019t like it, cancel it", "reject", False),
-                               ("I don't like it, cancel it", "reject", False),
-                               ("why don't you cancel it", "reject", False),
-                               ("cancel it, I don\u2019t trust it", "reject", False),
-                               ("I don\u2019t like it cancel it", "reject", False),
-                               ("I don\u2019t believe in it, cancel it", "reject", False),
-                               # "wouldn't", "shouldn't" and "mustn't" advise against, whatever stands after them.
-                               ("you shouldnt auto cancel it", None, False),
-                               ("I wouldn\u2019t go and cancel it", None, False),
-                               ("you mustn\u2019t ever auto cancel that", None, False),
-                               ("I shouldnt have sent that, cancel it", "reject", False),
-                               # Other ways to say that nothing is to be cancelled.
-                               ("no need to cancel it", None, False),
-                               ("no reason to cancel it", None, False),
-                               ("nobody cancel it", None, False),
-                               ("no one cancel that", None, False),
-                               ("cancel nothing", None, False),
-                               ("no need to wait, cancel it", None, False),
-                               ("no point holding, cancel it", "reject", False),
-                               ("no one asked for this, kill it", "reject", False),
-                               ("no cancel it", "reject", True),
-                               # None of that ever approves: a yes sends money.
-                               ("why don\u2019t you approve it", None, False),
-                               ("I don\u2019t care, approve it", None, False)):
-        got = approvals.words_intent(text)
-        r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
-
     # A typed "yes, approve" is the same claim as a tap.
     with fresh_root() as root:
         fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
@@ -1220,6 +1072,7 @@ def case_words():
             mid = max(p["tg_message_id"], ch["tg_message_id"]) + 1
             _owner_says(root, "yes approve", mid)
             r.eq("words: two cards + a bare yes -> no decision", words(root, mid, at("2026-08-05T14:01:00Z")), None)
+            READS[f"approve {p['id']}"] = said("approve", "explicit", card=p["id"])
             _owner_says(root, f"approve {p['id']}", mid + 1)
             res = words(root, mid + 1, at("2026-08-05T14:01:05Z"))
             r.eq("words: 'approve <n>' picks that card", (res["ok"], prop(root, p["id"])["state"],
@@ -1229,19 +1082,6 @@ def case_words():
             r.eq("words: a yes on the one change card left confirms it",
                  (res["ok"], prop(root, ch["id"])["state"], _setting(root, "min_trade_notional")[0]),
                  (True, "applied", 10.0))
-        finally:
-            fc.unpin()
-
-    # A phone types a curly apostrophe: "don\u2019t approve" must never send the order.
-    with fresh_root() as root:
-        fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
-        try:
-            p, _tg = trade(root, fc)
-            mid = p["tg_message_id"] + 1
-            _owner_says(root, "don\u2019t approve it", mid)
-            res = words(root, mid, at("2026-08-05T14:01:00Z"))
-            r.eq("words: a curly don't approve decides nothing and queues no order",
-                 (res, prop(root, p["id"])["state"], jobs(root, p["id"])), (None, "pending", []))
         finally:
             fc.unpin()
 
@@ -1298,9 +1138,147 @@ def case_words():
             fc.unpin()
 
 
+def case_words_policy():
+    """What Python allows, whatever the reader says."""
+    with fresh_root() as root:
+        fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
+        try:
+            p, _tg = trade(root, fc)
+            base = p["tg_message_id"]
+
+            def owner(n, answer, **kw):
+                READS[f"reply {n}"] = answer
+                _owner_says(root, f"reply {n}", base + n)
+                return words(root, base + n, at("2026-08-05T14:01:00Z"), **kw)
+
+            r.eq("policy: a mere ok approves nothing from the bridge", owner(1, said("approve", "soft")), None)
+            r.eq("policy: a plain yes inside more talk waits for the desk",
+                 owner(2, said("approve", "plain", only=False)), None)
+            r.eq("policy: a card number that is not open decides nothing",
+                 owner(3, said("reject", "explicit", card=p["id"] + 7)), None)
+            r.eq("policy: a reply about another card than the desk names decides nothing",
+                 owner(4, said("approve", "explicit", card=p["id"] + 7), proposal_id=p["id"], from_desk=True), None)
+
+            def broken(text, cards):
+                raise reading.Unread("the call failed")
+
+            _owner_says(root, "approve", base + 5)
+            try:
+                words(root, base + 5, at("2026-08-05T14:01:00Z"), read=broken)
+                raised = False
+            except reading.Unread:
+                raised = True
+            r.eq("policy: a failed reader raises and decides nothing",
+                 (raised, prop(root, p["id"])["state"], jobs(root, p["id"])), (True, "pending", []))
+
+            SEEN.clear()
+            _owner_says(root, "yes approve", base + 6)
+            words(root, base + 6, at("2026-08-05T14:01:00Z"), from_id=123)
+            r.eq("policy: a stranger's text never reaches the reader", SEEN, [])
+
+            res = owner(7, said("approve", "soft"), proposal_id=p["id"], from_desk=True)
+            r.eq("policy: the desk's approve_card takes an ok for the card it names",
+                 (res["ok"], res["pure"], prop(root, p["id"])["state"]), (True, True, "approved"))
+            cards = SEEN[-1][1]
+            r.eq("reader input: the card's checked fields only",
+                 (sorted(cards[0]), sorted(cards[0]["orders"][0]), cards[0]["card"], cards[0]["status"]),
+                 (["card", "orders", "status", "type"], ["dollars", "shares", "side", "ticker"], p["id"],
+                  "waiting for an answer"))
+            r.ok("reader input: no model-written prose", prop(root, p["id"])["rationale"] not in json.dumps(cards),
+                 cards)
+        finally:
+            fc.unpin()
+    with fresh_root() as root:
+        fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
+        try:
+            SEEN.clear()
+            _owner_says(root, "cancel it", 5)
+            r.eq("policy: with no card open the reader is not asked",
+                 (words(root, 5, at("2026-08-05T14:01:00Z")), SEEN), (None, []))
+        finally:
+            fc.unpin()
+    with fresh_root() as root:
+        fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
+        try:
+            p, _tg = trade(root, fc)
+            ch = _change(root, fc, "2026-08-05T14:00:10Z")
+            # Each FakeTG numbers from the start: give the change card a message id of its own.
+            ch["tg_message_id"] = p["tg_message_id"] + 1
+            with root.led().transaction() as conn:
+                conn.execute("UPDATE proposals SET tg_message_id=? WHERE id=?", (ch["tg_message_id"], ch["id"]))
+            mid = ch["tg_message_id"] + 1
+            READS["this one"] = said("reject", "explicit")
+            _owner_says(root, "this one", mid)
+            SEEN.clear()
+            res = words(root, mid, at("2026-08-05T14:01:00Z"), reply_to=ch["tg_message_id"])
+            r.eq("policy: a Telegram reply picks its card",
+                 (res["ok"], prop(root, ch["id"])["state"], prop(root, p["id"])["state"]),
+                 (True, "rejected", "pending"))
+            card = next(c for c in SEEN[-1][1] if c["card"] == ch["id"])
+            r.eq("reader input: a change card carries its kind and settings, no prose",
+                 (card["type"], card["change"]["kind"], sorted(set(card["change"]) - {"ticker", "target_weight",
+                                                                                      "key", "value", "old",
+                                                                                      "tickers", "kind"})),
+                 ("change", "set_risk", []))
+        finally:
+            fc.unpin()
+
+
+def case_reader():
+    """``reading``: the options of the call, and a reply that is not the asked shape."""
+    good = '{"decision": "reject", "card": null, "strength": "explicit", "only_decision": true}'
+    r.eq("reader: a JSON reply", reading.parse(good)["decision"], "reject")
+    r.eq("reader: a fenced JSON reply", reading.parse("```json\n" + good + "\n```")["decision"], "reject")
+    for name, text in (("prose", "approve"), ("empty", ""), ("a list", "[1]"),
+                       ("an unknown decision", good.replace("reject", "yes")),
+                       ("a card that is a string", good.replace("null", '"51"')),
+                       ("a card that is a bool", good.replace("null", "true")),
+                       ("no card key", good.replace('"card": null, ', "")),
+                       ("an unknown strength", good.replace("explicit", "sure")),
+                       ("a string for only_decision", good.replace("true", '"yes"')),
+                       ("cut off", good[:40])):
+        try:
+            reading.parse(text)
+            refused = False
+        except reading.Unread:
+            refused = True
+        r.ok(f"reader: {name} is refused", refused, text)
+
+    rt = agent.Runtime.from_env({"QUIVER_ROOT": str(REPO)}, load_cfg=False)
+    real = reading._ask
+    got = {}
+
+    async def answer(prompt, options, timeout):
+        got.update(prompt=json.loads(prompt), options=options)
+        return good
+
+    async def hang(prompt, options, timeout):
+        raise TimeoutError()
+
+    try:
+        reading._ask = answer
+        out = reading.read_reply(rt, "cancel it", [{"card": 1}])
+        o = got["options"]
+        r.eq("reader: it gets the owner's message and the cards, nothing else", got["prompt"],
+             {"message": "cancel it", "cards": [{"card": 1}]})
+        r.eq("reader: no tools, no MCP server, one turn, no settings",
+             (o.tools, o.allowed_tools, o.mcp_servers, o.max_turns, o.setting_sources), ([], [], {}, 1, []))
+        r.eq("reader: its own model", (o.model, out["decision"]), ("claude-opus-5-6", "reject"))
+        reading._ask = hang
+        try:
+            reading.read_reply(rt, "cancel it", [])
+            unread = False
+        except reading.Unread:
+            unread = True
+        r.ok("reader: a call that times out is Unread", unread)
+    finally:
+        reading._ask = real
+
+
 def main() -> int:
     for case in (case_identity, case_state, case_gate, case_held, case_claim_once, case_txn, case_reject,
-                 case_only_caller, case_words):
+                 case_only_caller, case_words,
+                 case_words_policy, case_reader):
         try:
             case()
         except Exception as e:  # noqa: BLE001
