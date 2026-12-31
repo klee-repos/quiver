@@ -16,7 +16,7 @@ The chat runs on [telegrammar](https://pypi.org/project/telegrammar/), a public 
 PyPI. `requirements.lock.txt` pins one version:
 
 ```
-telegrammar==0.2.1
+telegrammar==0.3.0
 ```
 
 - **A new release:** change the pin, run the tests, commit and run `./deploy/gcp/sync.sh`.
