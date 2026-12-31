@@ -1073,7 +1073,23 @@ def case_words():
                                ("I don\u2019t have the money cancel it", "reject", False),
                                ("don\u2019t just sit there cancel it", "reject", False),
                                ("I don\u2019t even care cancel it", "reject", False),
-                               ("I can\u2019t even, cancel it", "reject", False)):
+                               ("I can\u2019t even, cancel it", "reject", False),
+                               # More ordinary ways to say "keep it".
+                               ("I don\u2019t actually want it cancelled", None, False),
+                               ("I don\u2019t even want my order cancelled", None, False),
+                               ("I don\u2019t want it to cancel", None, False),
+                               ("I don\u2019t need it cancelled", None, False),
+                               ("I don\u2019t want to see it cancelled", None, False),
+                               ("I don\u2019t need you to cancel it", None, False),
+                               ("don\u2019t let anyone cancel it", None, False),
+                               ("don\u2019t hit cancel", None, False),
+                               ("don\u2019t, under any circumstances, cancel it", None, False),
+                               ("I don\u2019t think you should cancel it", None, False),
+                               # A comma or another wish still parts "don't" from the cancel.
+                               ("I don\u2019t need this, cancel it", "reject", False),
+                               ("I don\u2019t want it to, cancel it", "reject", False),
+                               ("I don\u2019t think so cancel it", "reject", False),
+                               ("you didnt get it to cancel", "reject", False)):
         got = approvals.words_intent(text)
         r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
 
