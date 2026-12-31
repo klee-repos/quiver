@@ -1089,7 +1089,8 @@ def case_words():
                                ("I don\u2019t need this, cancel it", "reject", False),
                                ("I don\u2019t want it to, cancel it", "reject", False),
                                ("I don\u2019t think so cancel it", "reject", False),
-                               ("you didnt get it to cancel", "reject", False)):
+                               ("you didnt get it to cancel", "reject", False),
+                               ("no don\u2019t, just cancel it", "reject", False)):
         got = approvals.words_intent(text)
         r.eq(f"words: {text!r} -> {intent}", (got["intent"], got["pure"] if intent else pure), (intent, pure))
 
