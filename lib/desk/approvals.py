@@ -380,22 +380,27 @@ _FORCE = (r"(?:want[ \t]+to|wanna|try[ \t]+(?:to|and)|dare(?:[ \t]+to)?|under[ \
 _VERB = r"(?:cancel|reject|kill)"
 _THEN_NO = r"(?:[ \t]+" + _FORCE + r")*[ \t]+" + _VERB
 # The words that name the order.
-_ORDER = r"(?:it|that|this|them|#?\d+|(?:the|that|this)[ \t]+(?:order|trade|card|one))"
+_ORDER = r"(?:it|that|this|them|#?\d+|(?:the|that|this|my)[ \t]+(?:order|trade|card|one))"
 # "or" carries a negation to the next verb: "wouldnt cancel it or kill it". Only words that
 # name the order can stand between: "didnt cancel so fix it or kill it" asks for the kill.
 _OR_NO = (r"(?:\w*(?:[ \t]+(?:(?:it|that|this|them|the|order|trade|card)\b|#?\d+))*[ \t]*,?"
           r"[ \t]*\bn?or" + _THEN_NO + r")*")
-# "don't want it cancelled", "didn't get that cancelled".
-_DONE_NO = (r"[ \t]+(?:want|have|get)[ \t]+" + _ORDER + r"(?:[ \t]+(?:to[ \t]+)?(?:be|get))?"
-            r"[ \t]+(?:cancell?ed|killed|rejected)")
+# "don't actually want it cancelled", "didn't get that cancelled", "don't want it to cancel".
+_DONE_NO = (r"(?:[ \t]+" + _FORCE + r")*[ \t]+(?:(?:want|need|have|get|see)[ \t]+" + _ORDER
+            + r"(?:[ \t]+(?:to[ \t]+)?(?:be|get))?[ \t]+(?:cancell?ed|killed|rejected)"
+            r"|(?:want|need)[ \t]+" + _ORDER + r"[ \t]+to[ \t]+" + _VERB + r")")
 # A no sends nothing, and may give its reason ("cancel it, I can't afford that"): only a
 # negation of the cancel itself stops it.
 _NEGATED_NO = re.compile(r"(?:n't|\b(?:" + "|".join(sorted(_NEGATIONS)) + r"))(?:" + _THEN_NO + _OR_NO
                          + r"|" + _DONE_NO + r")")
 # "don't" forbids: "don't you dare cancel it", "don't let it cancel", "I don't want you to
 # cancel it". It is a hedge word, but the hedge check does not see a phone's curly "don’t".
-_DONT_CANCEL = re.compile(r"\bdon't(?:[ \t]+(?:" + _FORCE + r"|go(?:[ \t]+and)?|you(?:[ \t]+all)?|u|ya|yall|y'all"
-                          r"|let[ \t]+" + _ORDER + r"(?:[ \t]+(?:get|be))?|want[ \t]+(?:you|u)[ \t]+to))*"
+# "I don't think you should cancel it" forbids; "don't you think you should" asks.
+_DONT_CANCEL = re.compile(r"\bdon't(?:(?:[ \t]+" + _FORCE + r")*[ \t]+think[ \t]+(?:you|u|we|i)[ \t]+should)?"
+                          r"(?:[ \t]+(?:" + _FORCE + r"|go(?:[ \t]+and)?|you(?:[ \t]+all)?|u|ya|yall|y'all"
+                          r"|let[ \t]+(?:" + _ORDER + r"|anyone|anybody)(?:[ \t]+(?:get|be))?"
+                          r"|(?:want|need)[ \t]+(?:you|u)[ \t]+to|(?:hit|press|tap|click)(?:[ \t]+the)?)"
+                          r"|,?[ \t]*\bunder[ \t]+any[ \t]+circumstances\b,?)*"
                           r"[ \t]+" + _VERB)
 # "why don't you cancel it" asks for the cancel.
 _WHY_DONT = re.compile(r"\bwhy[ \t]+(?:the[ \t]+(?:hell|fuck)[ \t]+)?don't[ \t]+(?:you|u|we)\b")
