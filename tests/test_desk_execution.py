@@ -2408,6 +2408,18 @@ def t_child():
         r.eq("child: the snapshot job failed", c.q("SELECT status FROM broker_jobs")[0]["status"], "failed")
         code, out, _ = c.cli("auth-stop", "--job", 1)
         r.eq("child: auth-stop prints QUIVER_AUTH_STOP and exits 0", (code, out.get("event")), (0, "QUIVER_AUTH_STOP"))
+    # a child killed inside a multi-byte character: the real runner still returns its output
+    line = '{"type": "system"}'
+    cut = line.encode() + b"\n" + bytes([0xe2, 0x80])
+    head = f"import os,sys,time; sys.stdout.buffer.write({cut!r}); sys.stdout.flush(); "
+    for how, tail, timeout, want in (("at the timeout", "time.sleep(30)", 2, 124),
+                                     ("by itself", "os.kill(os.getpid(), 9)", 30, -9)):
+        try:
+            code, out, _ = run_broker.default_runner([PY, "-c", head + tail], dict(os.environ), timeout, str(REPO))
+            got = (code, out.splitlines()[0])
+        except UnicodeDecodeError as e:
+            got = f"UnicodeDecodeError: {e}"
+        r.eq(f"child: output cut inside a character {how} is still returned", got, (want, line))
 
 
 # =============================================================================================

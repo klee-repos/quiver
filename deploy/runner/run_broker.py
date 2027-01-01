@@ -57,12 +57,14 @@ _CHILD_KEYS = ("PATH", "HOME", "LANG", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_T
 
 
 def default_runner(argv, env, timeout, cwd):
-    """The production process runner: ``(returncode, stdout, stderr)``."""
+    """The production process runner: ``(returncode, stdout, stderr)``. A killed child can stop
+    inside a character: the broken bytes are replaced, so the audit still gets the output."""
     try:
-        p = subprocess.run(argv, env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(argv, env=env, cwd=cwd, capture_output=True, text=True, errors="replace",
+                           timeout=timeout)
         return p.returncode, p.stdout or "", p.stderr or ""
     except subprocess.TimeoutExpired as e:
-        out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        out = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
         return 124, out, f"timeout after {timeout}s"
 
 
