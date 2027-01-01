@@ -7,6 +7,7 @@ Run: .venv/bin/python tests/test_desk_store.py
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -15,10 +16,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from desk_fakes import FakeClock, Results, fx, fx_bytes, temp_root  # noqa: E402
+from desk_fakes import FakeClock, Results, fx, fx_bytes, rh_snap_file, temp_root  # noqa: E402
 
 from lib import runlock  # noqa: E402
-from lib.desk import findings, proposals, sections, store  # noqa: E402
+from lib.desk import brokerq, execution, findings, proposals, sections, store  # noqa: E402
 from lib.ledger import Ledger  # noqa: E402
 
 r = Results("desk-store")
@@ -761,8 +762,35 @@ def case_shared_reads():
         clock.unpin()
 
 
+def case_redact():
+    """A query result and a stored snapshot hide the account number the same way: every string
+    value that holds it, at any depth; keys and other types stay."""
+    acct = "TEST1234"
+    raw = {"a": ["id TEST1234.", {"b": "TEST1234TEST1234", "n": 5, "z": None, "t": True}], "TEST1234": "key stays"}
+    want = {"a": ["id [account].", {"b": "[account][account]", "n": 5, "z": None, "t": True}], "TEST1234": "key stays"}
+    clock = FakeClock(T0).pin_market()
+    try:
+        with temp_root() as root:
+            led, cfg = root.led(), root.cfg()
+            r.eq("redact the configured account", cfg.account_number, acct)
+            for job, secret, out in ((1, acct, want), (2, "", raw)):
+                with led.connect() as conn:
+                    conn.execute("INSERT INTO broker_jobs (id, kind, status, payload_json, requested_by, created_at) "
+                                 "VALUES (?, 'query', 'running', '{\"tool\": \"get_x\"}', 'desk', ?)", (job, T0))
+                    brokerq.commit(conn, job, {"get_x": raw}, secret=secret, now=T0)
+                    r.eq(f"redact query result, secret={secret!r}", brokerq.result_of(conn, job)["result"]["data"], out)
+            data = rh_snap_file(at=T0)
+            data["extra"] = raw
+            sid = execution.snapshot_commit(led, cfg, data, now_dt=store.parse_ts(T0))["snapshot_id"]
+            with led.connect() as conn:
+                stored = conn.execute("SELECT raw_json FROM broker_snapshots WHERE id=?", (sid,)).fetchone()[0]
+            r.eq("redact stored snapshot", json.loads(stored)["extra"], want)
+    finally:
+        clock.unpin()
+
+
 CASES = [case_schema_all, case_schema_rerun, case_fts_triggers, case_fts_sync, case_checks, case_dedup,
-         case_migrate, case_named_locks, case_search, case_shared_reads]
+         case_migrate, case_named_locks, case_search, case_shared_reads, case_redact]
 
 if __name__ == "__main__":
     for case in CASES:
