@@ -33,7 +33,7 @@ import os
 import re
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -66,28 +66,6 @@ def _base(tool_name: str) -> tuple:
             return parts[1], "__".join(parts[2:])
         return "", name
     return None, name
-
-
-def _now() -> datetime:
-    from lib import market
-    return market.now_et().astimezone(timezone.utc)
-
-
-def _parse_ts(value):
-    if not value:
-        return None
-    s = str(value)
-    if s.endswith("Z"):
-        s = s[:-1] + "+00:00"
-    try:
-        dt = datetime.fromisoformat(s)
-    except ValueError:
-        return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-
-
-def _iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _connect():
@@ -216,6 +194,7 @@ def _prices_match(ti: dict, leg) -> bool:
 def check_place(conn, tool_input: dict, *, env: dict, now: datetime, kill_path: Path) -> tuple:
     """(allow, reason) for one place call. Pure on the connection: no write here."""
     from lib import market
+    from lib.desk import store
     ti = tool_input or {}
     ref = str(ti.get("ref_id") or "")
     pid_env = str(env.get("QUIVER_BROKER_PROPOSAL") or "")
@@ -235,7 +214,7 @@ def check_place(conn, tool_input: dict, *, env: dict, now: datetime, kill_path: 
     prop = conn.execute("SELECT state, expires_at FROM proposals WHERE id=?", (int(pid_env),)).fetchone()
     if prop is None or prop["state"] != "executing":
         return False, f"the proposal is {prop['state'] if prop else 'missing'}, not executing"
-    exp = _parse_ts(prop["expires_at"])
+    exp = store.parse_ts(prop["expires_at"])
     if exp is None or now >= exp:
         return False, "the proposal has expired"
     now_et = now.astimezone(market.ET)
@@ -250,16 +229,16 @@ def check_place(conn, tool_input: dict, *, env: dict, now: datetime, kill_path: 
         return False, "trading is halted today"
     if leg["state"] not in ("checked", "placing"):
         return False, f"the leg is {leg['state']}, not checked"
-    checked = _parse_ts(leg["checked_at"])
+    checked = store.parse_ts(leg["checked_at"])
     if checked is None or (now - checked).total_seconds() >= CHECK_MAX_AGE_S:
         return False, "the leg check is older than 120 s"
     if leg["state"] == "placing":
-        sub = _parse_ts(leg["submitted_at"])
+        sub = store.parse_ts(leg["submitted_at"])
         if sub is not None and not checked > sub:
             return False, "a re-send needs a new check after the first send"
     if int(leg["review_ok"] or 0) != 1:
         return False, "the leg has no passed review"
-    reviewed = _parse_ts(leg["reviewed_at"])
+    reviewed = store.parse_ts(leg["reviewed_at"])
     if reviewed is None or not reviewed > checked:
         return False, "the review is older than the check"
     if str(leg["trade_date"]) != day:
@@ -346,7 +325,8 @@ def evaluate(tool_name: str, tool_input: dict, *, env=None, now=None, conn=None,
                 cq.close()
     if base != PLACE:
         return False, f"{base} is not allowed"
-    now = now or _now()
+    from lib.desk import store
+    now = now or store.utc_now()
     kill_path = kill_path or _kill_path()
     own = conn is None
     conn = conn or _connect()
@@ -357,7 +337,7 @@ def evaluate(tool_name: str, tool_input: dict, *, env=None, now=None, conn=None,
             if allow:
                 cur = conn.execute(
                     "UPDATE orders SET state='placing', submitted_at=COALESCE(submitted_at, ?) "
-                    "WHERE ref_id=? AND state IN ('checked','placing')", (_iso(now), ti["ref_id"]))
+                    "WHERE ref_id=? AND state IN ('checked','placing')", (store.iso(now), ti["ref_id"]))
                 if cur.rowcount != 1:
                     raise RuntimeError("the placing write changed no row")
             conn.execute("COMMIT")
@@ -451,7 +431,8 @@ def record_review(payload: dict, *, env=None, now=None, conn=None) -> tuple:
     if not pid.isdigit():
         return 0, "not an execute job"
     ti = payload.get("tool_input") or {}
-    now = now or _now()
+    from lib.desk import store
+    now = now or store.utc_now()
     own = conn is None
     conn = conn or _connect()
     try:
@@ -492,7 +473,7 @@ def record_review(payload: dict, *, env=None, now=None, conn=None) -> tuple:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("UPDATE orders SET review_json=?, reviewed_at=?, review_ok=? WHERE ref_id=?",
                      (json.dumps({"reason": reason, **(parsed if isinstance(parsed, dict) else {"raw": parsed})}),
-                      _iso(now), ok, match["ref_id"]))
+                      store.iso(now), ok, match["ref_id"]))
         conn.execute("COMMIT")
         return ok, reason
     finally:

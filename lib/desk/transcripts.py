@@ -57,16 +57,9 @@ def _scrub(text, api_key: str) -> str:
     return out
 
 
-def _as_dt(now) -> datetime:
-    dt = store.parse_ts(now)
-    if dt is None:
-        raise ValueError(f"bad time {now!r}")
-    return dt
-
-
 def budget_day(now) -> str:
     """The ``api_budget`` day for ``now``: the ET calendar date."""
-    return _as_dt(now).astimezone(_ET).date().isoformat()
+    return store.require_ts(now).astimezone(_ET).date().isoformat()
 
 
 def request_url(ticker: str, quarter: str, api_key: Optional[str]) -> str:
@@ -119,7 +112,7 @@ def fetch_transcript(conn, ticker: str, quarter: str, *, api_key: str, now, open
     ticker = str(ticker or "").strip().upper()
     if not ticker or not _valid_quarter(quarter):
         raise ValueError(f"bad ticker or quarter: {ticker!r} {quarter!r}")
-    now_dt = _as_dt(now)
+    now_dt = store.require_ts(now)
     now_s = store.iso(now_dt)
     row = conn.execute("SELECT document_id FROM transcripts WHERE ticker=? AND quarter=?",
                        (ticker, quarter)).fetchone()
@@ -268,7 +261,7 @@ def try_pending(conn, *, api_key: str, now, opener=None) -> list:
     ``event_id``, ``quarter`` and the ``fetch_transcript`` result. Without a key it sends
     nothing and returns the ``no_key`` state for each pending event.
     """
-    now_dt = _as_dt(now)
+    now_dt = store.require_ts(now)
     since = store.iso(now_dt - timedelta(days=RETRY_DAYS))
     rows = conn.execute(
         "SELECT * FROM events WHERE type='earnings' AND detected_at >= ? ORDER BY detected_at, id",

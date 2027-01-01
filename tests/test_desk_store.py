@@ -18,8 +18,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_fakes import FakeClock, Results, fx, fx_bytes, rh_snap_file, temp_root  # noqa: E402
 
-from lib import runlock  # noqa: E402
-from lib.desk import brokerq, execution, findings, proposals, sections, store  # noqa: E402
+from lib import notify, runlock  # noqa: E402
+from lib.desk import brokerq, execution, findings, news, proposals, sections, store, transcripts  # noqa: E402
 from lib.ledger import Ledger  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "deploy" / "runner"))
@@ -810,9 +810,40 @@ def case_trigger_file():
         clock.unpin()
 
 
+def case_time_parsing():
+    """The transcript and news clocks take the same times, a naive one as UTC, and refuse the same
+    bad ones. A trade card reads its times the same way, and says less for a bad one."""
+    r.eq("time transcripts", [transcripts.budget_day(x) for x in (
+        "2026-08-05T03:00:00Z", "2026-08-05T03:00:00", "2026-08-05T03:00:00+00:00", "2026-08-05T03:00:00-04:00",
+        datetime(2026, 8, 5, 3, 0))], ["2026-08-04", "2026-08-04", "2026-08-04", "2026-08-05", "2026-08-04"])
+    with temp_root() as root:
+        with root.led().connect() as conn:
+            for now in ("2026-08-05T03:00:00Z", "2026-08-05T03:00:00", datetime(2026, 8, 5, 3, 0)):
+                r.eq(f"time news takes {now!r}", news.ingest(conn, [], now=now, fetch_fn=lambda t, n: []), 0)
+            for bad in (None, "", "nope"):
+                for name, call in (("transcripts", lambda: transcripts.budget_day(bad)),
+                                   ("news", lambda: news.ingest(conn, [], now=bad, fetch_fn=lambda t, n: []))):
+                    try:
+                        call()
+                        got = "no error"
+                    except ValueError as e:
+                        got = str(e)
+                    r.eq(f"time {name} refuses {bad!r}", got, f"bad time {bad!r}")
+
+    def last_line(expires_at):
+        card = notify.render_trade_card({"id": 1, "expires_at": expires_at, "now": "2026-08-05T14:00:00Z"})
+        return card[-1].splitlines()[-1]
+
+    for at in ("2026-08-05T20:00:00Z", "2026-08-05T20:00:00+00:00", "2026-08-05T20:00:00",
+               "2026-08-05T16:00:00-04:00", datetime(2026, 8, 5, 20, 0)):
+        r.eq(f"time card {at!r}", last_line(at), "Reply yes or tap Approve. Open until 4:00 PM ET.")
+    for bad in (None, "", "nope"):
+        r.eq(f"time card bad {bad!r}", last_line(bad), "Reply yes or tap Approve. " + notify._until(None, None))
+
+
 CASES = [case_schema_all, case_schema_rerun, case_fts_triggers, case_fts_sync, case_checks, case_dedup,
          case_migrate, case_named_locks, case_search, case_shared_reads, case_redact,
-         case_trigger_file]
+         case_trigger_file, case_time_parsing]
 
 if __name__ == "__main__":
     for case in CASES:

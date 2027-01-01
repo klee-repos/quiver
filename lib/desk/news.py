@@ -46,16 +46,9 @@ class NewsError(RuntimeError):
 
 # --- helpers -------------------------------------------------------------------------
 
-def _dt(now) -> datetime:
-    dt = store.parse_ts(now)
-    if dt is None:
-        raise ValueError(f"bad time {now!r}")
-    return dt
-
-
 def _day_bounds(now) -> tuple:
     """The UTC strings that bound the ET calendar day of ``now``: ``[start, end)``."""
-    et = _dt(now).astimezone(_ET)
+    et = store.require_ts(now).astimezone(_ET)
     start = datetime(et.year, et.month, et.day, tzinfo=_ET)
     end = start + timedelta(days=1)
     return store.iso(start), store.iso(end)
@@ -105,7 +98,7 @@ def ingest(conn, tickers=None, *, now, fetch_fn=None, limit: Optional[int] = Non
     """
     if fetch_fn is None:
         from lib.dataflows.yfinance_news import fetch_news_items as fetch_fn
-    now_s = store.iso(_dt(now))
+    now_s = store.iso(store.require_ts(now))
     names = news_tickers(conn) if tickers is None else [str(t).strip().upper() for t in tickers if t]
     inserted, errors = 0, []
     # Fetch every ticker first, then insert: no write lock is held during a network call.
@@ -155,7 +148,7 @@ def queue_classify(conn, now) -> Optional[int]:
         return None
     payload = {"items": [{"url_hash": r[0], "ticker": r[1]} for r in rows]}
     return store.enqueue_job(conn, kind="classify_news", payload=payload, requested_by="monitor",
-                             now=store.iso(_dt(now)))
+                             now=store.iso(store.require_ts(now)))
 
 
 def classifier_input(conn, payload) -> list:
@@ -221,7 +214,7 @@ def apply_classification(conn, payload, reply_text, *, now) -> dict:
     more ``classify_attempts``; at 3 it is stored ``material=0``, ``reason='unclassified'``.
     A failed job counts as one attempt when its runner calls this with ``reply_text=''``.
     """
-    now_s = store.iso(_dt(now))
+    now_s = store.iso(store.require_ts(now))
     keys = _items(payload)
     parsed = parse_reply(reply_text)
     answers, ignored, invalid = {}, [], []
@@ -286,7 +279,7 @@ def handle_material(conn, *, now, fetch_document) -> list:
     over that cap is not fetched and gets no event, now or later. Call this in the same
     job as ``apply_classification``.
     """
-    now_dt = _dt(now)
+    now_dt = store.require_ts(now)
     now_s = store.iso(now_dt)
     start, end = _day_bounds(now_dt)
     rows = conn.execute(
@@ -343,7 +336,7 @@ def log_news_event(conn, *, ticker: str, document_id: int, now) -> int:
     ``published_at`` of those rows counts. A ``web`` document backs no event: a page controls its own date. At
     most one desk news event per ticker per ET day. Raises ``NewsError`` with the reason.
     """
-    now_dt = _dt(now)
+    now_dt = store.require_ts(now)
     ticker = str(ticker or "").strip().upper()
     if not ticker:
         raise NewsError("a ticker is required")

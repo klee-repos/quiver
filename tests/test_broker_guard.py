@@ -891,11 +891,50 @@ def case_styled_place(root, clock):
     r.ok("styled: the exact limit leg -> allow", ok, why)
 
 
+# --- time formats -------------------------------------------------------------------
+
+def case_time_formats(root, clock):
+    """The stored times of a leg read the same with ``Z``, ``+00:00`` or no zone (UTC); a bad
+    one denies. The guard's own writes are ``Z`` times to the second."""
+    leg = Leg(root, clock, "buy")
+    ti = dict(leg.place_input)
+    r.ok("time: reviewed_at is a Z time", leg.row()["reviewed_at"] == store.iso(clock.now - timedelta(seconds=2)),
+         leg.row()["reviewed_at"])
+    with leg.led.connect() as c:
+        exp = c.execute("SELECT expires_at FROM proposals WHERE id=?", (leg.pid,)).fetchone()[0]
+    checked, reviewed = leg.row()["checked_at"], leg.row()["reviewed_at"]
+
+    def expires(value):
+        with leg.led.connect() as c:
+            c.execute("UPDATE proposals SET expires_at=? WHERE id=?", (value, leg.pid))
+
+    for suffix in ("Z", "+00:00", ""):
+        expires(exp.replace("Z", suffix))
+        leg.set_leg(checked_at=checked.replace("Z", suffix), reviewed_at=reviewed.replace("Z", suffix))
+        ok, why = leg.check_pure(ti)
+        r.ok(f"time: suffix {suffix!r} passes", ok, why)
+    for bad in ("", "nope"):
+        expires(bad)
+        ok, why = leg.check_pure(ti)
+        r.ok(f"time: expires_at {bad!r} -> deny", not ok and "expired" in why, why)
+        expires(exp)
+        leg.set_leg(checked_at=bad)
+        ok, why = leg.check_pure(ti)
+        r.ok(f"time: checked_at {bad!r} -> deny", not ok and "older than 120 s" in why, why)
+        leg.set_leg(checked_at=checked, reviewed_at=bad)
+        ok, why = leg.check_pure(ti)
+        r.ok(f"time: reviewed_at {bad!r} -> deny", not ok and "older than the check" in why, why)
+        leg.set_leg(reviewed_at=reviewed)
+    ok, why = leg.evaluate()
+    r.ok("time: control -> allow", ok, why)
+    r.eq("time: submitted_at is a Z time", leg.row()["submitted_at"], store.iso(clock.now))
+
+
 def main() -> int:
     for case in (case_reads, case_place_ok, case_place_failed_write, case_place_gate, case_place_gate_approved,
                  case_place_gate_job_done, case_place_gate_close, case_place_gate_review, case_review_crash,
                  case_tool_search, case_settings, case_place_row, case_place_body, case_write, case_bash,
-                 case_fail_closed, case_query_actions, case_cancel_card, case_styled_place):
+                 case_fail_closed, case_query_actions, case_cancel_card, case_styled_place, case_time_formats):
         with_root(case)
     return r.done()
 
