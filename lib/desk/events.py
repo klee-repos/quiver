@@ -81,6 +81,7 @@ def event_type(form, items=None) -> str:
 
 import json  # noqa: E402
 import logging  # noqa: E402
+import xml.etree.ElementTree as ET  # noqa: E402
 
 from lib.desk import edgar, etf, sections, store, transcripts, valuation, xbrl  # noqa: E402
 
@@ -305,6 +306,8 @@ def sweep(led, *, settings: dict, seams: Seams, statuses=("holding", "watch", "c
                     raise
                 except edgar.EdgarError as e:
                     out["errors"].append(f"{ticker}: {e}")
+                except ET.ParseError as e:   # SEC answered with something that is not XML
+                    out["errors"].append(f"{ticker}: bad N-PORT XML: {e}")
             continue
         if kind == "cash":
             continue
