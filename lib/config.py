@@ -83,7 +83,6 @@ class Config:
     notify: NotifyConfig
     storage: StorageConfig
     desk: DeskDefaults
-    raw: dict
     # strategy is Optional[lib.strategy.StrategyConfig] (typed as object to keep config a
     # light leaf). It is None when strategy.yaml is absent or garbled. Only `desk-seed`
     # reads it: after that the ledger holds the book.
@@ -244,7 +243,6 @@ def load_config(path) -> Config:
         notify=notify,
         storage=storage,
         desk=_desk_defaults(d),
-        raw=d,
         strategy_path=strategy_path,
         strategy=strategy_obj,
         goal_auto_capture_flows=goal_d.get("auto_capture_flows", False) is True,
