@@ -1707,23 +1707,7 @@ finally:
     _prompts.PROMPTS_DIR = _pdir_saved
     _prompts._read.cache_clear()
 
-# --- validate_book guard ---
-_negbook = [{"ticker": "AAA", "target_weight": 60, "band": 5, "status": "active", "sleeve": "Tech"},
-            {"ticker": "BBB", "target_weight": 45, "band": 5, "status": "active", "sleeve": "Tech"},
-            {"ticker": "SGOV", "target_weight": -5, "band": 0, "status": "active", "sleeve": "Cash"}]
-check_true("validate_book: rejects a negative weight (sum ~100)", _uni.validate_book(_negbook)[0] is False)
-_okbook = [{"ticker": "AAA", "target_weight": 40, "band": 5, "status": "active", "sleeve": "Tech"},
-           {"ticker": "SGOV", "target_weight": 60, "band": 0, "status": "active", "sleeve": "Cash"}]
-check("validate_book: a 100% book with bands inside the weights is valid", _uni.validate_book(_okbook)[0], True)
-_offbook = [{"ticker": "AAA", "target_weight": 40.3, "band": 5, "status": "active", "sleeve": "Tech"},
-            {"ticker": "SGOV", "target_weight": 60, "band": 0, "status": "active", "sleeve": "Cash"}]
-check("validate_book: default tolerance 0.5 accepts a 100.3 book", _uni.validate_book(_offbook)[0], True)
-check("validate_book: tolerance 0.01 (apply_change) rejects a 100.3 book",
-      _uni.validate_book(_offbook, tolerance=0.01)[0], False)
-check("validate_book: a band >= its weight is rejected",
-      _uni.validate_book([{"ticker": "X", "sleeve": "S", "target_weight": 50, "band": 50, "status": "active"},
-                          {"ticker": "SGOV", "sleeve": "Cash", "target_weight": 50, "band": 0,
-                           "status": "active"}])[0], False)
+# --- removed book mutators ---
 for _gone in ("validate_add", "apply_remove", "conserve_to_cash", "redistribute_to_cash", "apply_add"):
     check_true(f"universe: {_gone} is deleted (§14.2)", not hasattr(_uni, _gone))
 

@@ -7,8 +7,7 @@ Two outcome signals:
 - **directional**: did price move the way the call implied. Always computable.
 - **actual**: P&L at the POSITION level (from the broker's cost basis), only once traded.
 
-``build_scorecard`` is PURE over already-fetched rows; ``scorecard`` is the ledger-reading
-wrapper the desk tool calls.
+``build_scorecard`` is PURE over already-fetched rows.
 """
 
 from __future__ import annotations
@@ -139,13 +138,3 @@ def build_scorecard(ticker: str, rows: List[dict], recent: int = 6) -> str:
         quote = f' | "{rationale}"' if rationale else ""
         lines.append(f"- {r.get('trade_date')} {r.get('signal')}{basis_tok} -> {outcome}{quote}")
     return "\n".join(lines)
-
-
-def scorecard(led, ticker: str, limit: int = 8) -> str:
-    """Ledger-reading wrapper: fetch recent decisions+outcomes and render them.
-
-    Read-only; never touches the broker or trading limits — this is the decision
-    *memory* the analysis path is allowed to see.
-    """
-    rows = led.decisions_with_outcomes(ticker, limit=limit)
-    return build_scorecard(ticker, rows)
