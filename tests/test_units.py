@@ -336,6 +336,15 @@ check_true("chunks never exceed the limit",
 _multi = "\n".join("row%d" % i for i in range(1500))
 check("chunks split on line boundaries (round-trip)", "\n".join(_tgm._chunks(_multi, 3500)), _multi)
 check("telegram _strip_html unescapes + drops tags", _tgm._strip_html("<b>A &amp; B</b>"), "A & B")
+from lib.desk import outbox as _outbox  # noqa: E402
+from lib.desk.agent import Secrets as _Secrets  # noqa: E402
+for _in, _out in (("<b>A &amp; B</b>", "A & B"), ("<a href='x'>l</a> &lt;i&gt;", "l <i>"), ("1 < 2", "1 < 2"),
+                  (None, ""), ("", ""), (0, ""), (7, "7")):
+    check(f"strip html, alerts and desk: {_in!r}", (_tgm._strip_html(_in), _outbox.strip_html(_in)), (_out, _out))
+for _in, _out in (("", []), ("9", ["9"]), (" 1, 2,,3  4 ,", ["1", "2", "3", "4"]), ("5\n6\t7", ["5", "6", "7"])):
+    check(f"chat ids, alerts and owners: {_in!r}",
+          (_tgm.resolve_env({"TELEGRAM_ALLOWED_CHAT_IDS": _in})[1],
+           _Secrets(telegram_allowed_chat_ids=_in).owner_ids), (_out, _out))
 # resolve_env: alert override wins, else allowlist fallback, else empty
 check("resolve_env: token + alert override",
       _tgm.resolve_env({"TELEGRAM_BOT_TOKEN": "tk", "TELEGRAM_ALERT_CHAT_IDS": "7,8",

@@ -19,8 +19,8 @@ import time
 from typing import Optional
 
 from lib.desk import store
+from lib.telegram import _strip_html as strip_html
 
-_TAG = re.compile(r"<[^>]+>")
 _MIN_GAP_S = 0.8
 _LIMIT = 4000
 
@@ -72,10 +72,6 @@ def render_model_text(text: str) -> str:
                   lambda m: (lambda tg, c: f"<{tg}>{_html.escape(c, quote=False)}</{tg}>")(*stash[int(m.group(1))]),
                   text)
     return text
-
-
-def strip_html(text: str) -> str:
-    return _html.unescape(_TAG.sub("", str(text or "")))
 
 
 def trade_buttons(proposal_id: int, nonce: str) -> list:
