@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import dataclasses
 import json
 import os
 import subprocess
@@ -23,6 +24,8 @@ from desk_fakes import REPO, FakeClock, FakePrices, Results, seed_desk, snapshot
 import claude_agent_sdk  # noqa: E402
 from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport  # noqa: E402
 from lib.desk import agent, guard, outbox, store, tools  # noqa: E402
+
+sys.path.insert(0, str(REPO / "deploy" / "runner"))
 
 r = Results("desk-agent-hook")
 PY = str(REPO / ".venv" / "bin" / "python")
@@ -478,9 +481,24 @@ def case_turn_state(root, clock):
              and "contextvars" not in code, f)
 
 
+def case_config_dir(root, clock):
+    """The chat's child env and both option builders pick CLAUDE_CONFIG_DIR by one rule: the
+    desk's own dir, unless the runtime names another that is not a ``claude-config`` one."""
+    import chat_bridge
+    desk = agent.DESK_CONFIG_DIR
+    for given, want in ((None, desk), ("", desk), (desk, desk), ("/x/claude-config", desk), ("/x/mine", "/x/mine")):
+        rt = dataclasses.replace(agent.Runtime.from_env({"QUIVER_ROOT": str(root.path)}, load_cfg=False),
+                                 config_dir=given)
+        env = {"CLAUDE_CONFIG_DIR": want, "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false"}
+        r.eq(f"config_dir {given!r}: chat child env", chat_bridge.child_env(rt), env)
+        r.eq(f"config_dir {given!r}: small job env", agent.small_job_options(rt, system_prompt="s").env, env)
+        r.eq(f"config_dir {given!r}: role env", agent.role_options(
+            rt, role="desk", server=None, tool_names=[], system_prompt="s", model="m", max_turns=1).env, env)
+
+
 def main() -> int:
     for case in (case_roles, case_banned, case_paths, case_recursion, case_scrub, case_options, case_hook_exc,
-                 case_turn_state):
+                 case_turn_state, case_config_dir):
         with_root(case)
     return r.done()
 
