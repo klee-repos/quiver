@@ -632,7 +632,9 @@ class DeskTools(Toolbox):
             self.watches.append((pid, self.wall() + BROKER_WATCH_S))
 
     def check_watches(self):
-        """The broker watches that are due: a note when the broker has not started the trade."""
+        """The broker watches that are due: a note when the job of the decision is still queued.
+        A trade has an execute job, a cancel card a query job, and a change whose trade waits
+        on a snapshot a snapshot job."""
         now = self.wall()
         with self._lock:
             due = [w for w in self.watches if w[1] <= now]
@@ -640,9 +642,13 @@ class DeskTools(Toolbox):
         out = []
         for pid, _ in due:
             with self.led.connect() as c:
-                row = c.execute("SELECT 1 FROM broker_jobs WHERE kind='execute' AND proposal_id=? AND "
-                                "status != 'queued'", (pid,)).fetchone()
-            if not row:
+                row = c.execute(
+                    "SELECT 1 FROM broker_jobs WHERE status='queued' AND ("
+                    "(kind='execute' AND recovery=0 AND proposal_id=?1) OR "
+                    "(kind='query' AND json_extract(payload_json, '$.proposal_id')=?1) OR "
+                    "(kind='snapshot' AND requested_by='follow_up' AND EXISTS (SELECT 1 FROM proposals "
+                    "WHERE id=?1 AND result_json LIKE '%waiting%')))", (pid,)).fetchone()
+            if row:
                 self.send_text(f"The broker has not started #{pid} yet.", source="system")
                 out.append(pid)
         return out
