@@ -560,7 +560,9 @@ def _size_orders(rows: dict, base: dict, orders: list, fund_from, *, cash_ticker
             if size is None or size < 0 or (size == 0 and key != "target_weight") or \
                     (key == "sell_fraction" and size > 1):
                 raise ProposalError(f"{t}: {key} is {ORDER_SIZES[key]}")
-            if key == "target_weight" and size > cap + 1e-9:
+            # A limit or stop trim may aim at a target still over the limit: it only sells.
+            if key == "target_weight" and size > cap + 1e-9 and \
+                    (style["type"] == "market" or size * dep / 100.0 > v):
                 raise ProposalError(f"{t}: {size:g}% of the account is over the {cap:g}% limit per name")
             o = {**o, key: size}
         if style["type"] != "market":

@@ -1451,6 +1451,10 @@ def case_unreadable_amounts():
         over = [k.get("type", "market") for k in kinds
                 if refusal(lambda: sized(c, [{"ticker": "ANET", "target_weight": 31, **k}])) is None]
         r.eq("amounts: a target over the limit per name is refused for every order type", over, [])
+        c.snap(positions={"ANET": 10, "CEG": 1, "SGOV": 11})       # ANET is over the limit per name
+        trim = sized(c, [{"ticker": "ANET", "target_weight": 31, "type": "limit", "limit_price": 160}])
+        r.eq("amounts: a limit trim toward the limit may stop above it", trim["legs"][0]["side"], "sell")
+        c.snap(positions={"ANET": 4, "CEG": 1, "SGOV": 11})
         priced = []
         for price in ("abc", "nan", "inf", -1, 0, True):
             for kind in ({"type": "limit", "limit_price": price}, {"type": "stop", "stop_price": price},
