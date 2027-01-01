@@ -30,7 +30,6 @@ DEFAULT_MODELS = {
     "QUIVER_DESK_MODEL": "claude-sonnet-5-5",
     "QUIVER_ANALYST_MODEL": "claude-opus-5-5",
     "QUIVER_CLASSIFIER_MODEL": "claude-haiku-5-5",
-    "QUIVER_BROKER_MODEL": "claude-sonnet-5-5",
     "QUIVER_REPLY_MODEL": "claude-opus-5-6",
 }
 ENV_ALLOWLIST = ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "XDG_CACHE_HOME", "CLAUDE_CODE_OAUTH_TOKEN",
@@ -49,7 +48,6 @@ class Runtime:
     desk_model: str
     analyst_model: str
     classifier_model: str
-    broker_model: str
     claude_bin: Optional[str]
     config_dir: str
     cfg: object = None
@@ -67,7 +65,6 @@ class Runtime:
                    desk_model=e.get("QUIVER_DESK_MODEL") or DEFAULT_MODELS["QUIVER_DESK_MODEL"],
                    analyst_model=e.get("QUIVER_ANALYST_MODEL") or DEFAULT_MODELS["QUIVER_ANALYST_MODEL"],
                    classifier_model=e.get("QUIVER_CLASSIFIER_MODEL") or DEFAULT_MODELS["QUIVER_CLASSIFIER_MODEL"],
-                   broker_model=e.get("QUIVER_BROKER_MODEL") or DEFAULT_MODELS["QUIVER_BROKER_MODEL"],
                    reply_model=e.get("QUIVER_REPLY_MODEL") or DEFAULT_MODELS["QUIVER_REPLY_MODEL"],
                    claude_bin=e.get("CLAUDE_BIN") or None,
                    config_dir=e.get("CLAUDE_CONFIG_DIR") or DESK_CONFIG_DIR, cfg=cfg)

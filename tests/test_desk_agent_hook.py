@@ -368,8 +368,8 @@ def case_options(root, clock):
          a.setting_sources == [] and a.strict_mcp_config is True and a.tools == BUILTINS and a.env == env_want, a.env)
     # Defaults when no model variable is set.
     d = make_runtime(root)
-    r.eq("options: §5.1 default models", (d.desk_model, d.analyst_model, d.classifier_model, d.broker_model),
-         ("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"))
+    r.eq("options: §5.1 default models", (d.desk_model, d.analyst_model, d.classifier_model),
+         ("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"))
     # Classifier and quick-reaction options.
     for name in ("news_classifier", "quick_reaction"):
         prompt = (REPO / "prompts" / f"{name}.md").read_text(encoding="utf-8")
