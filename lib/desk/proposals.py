@@ -760,6 +760,81 @@ def _plan_subset(plan: Optional[dict], tickers) -> Optional[dict]:
     return {"changes": changes, "cash": cash}
 
 
+def _target_legs(rows: dict, tickers, base: dict, *, cash_ticker, price_of, fraction: float, side_rule,
+                 only_side, min_notional) -> tuple:
+    """The legs of a trade toward target: each name closes ``fraction`` of the gap to its
+    target weight, and an exiting name sells that fraction of what is held. Returns
+    ``(sells, buy_wants, skipped)``; a buy want is sized against the cash by the caller.
+    Raises ProposalError for a missing quote or a side that ``side_rule`` does not allow."""
+    deployable = base["deployable"]
+    sells, buy_wants, skipped = [], [], []
+    for t in tickers:
+        r = rows[t]
+        if t == cash_ticker:
+            skipped.append({"ticker": t, "reason": "the cash sleeve is held as cash; it gets no leg"})
+            continue
+        price, qsrc = price_of(t)
+        if price is None:
+            raise ProposalError(f"no quote for {t}; refresh the portfolio first")
+        held = base["quantities"].get(t, 0.0)
+        v = base["values"].get(t, 0.0)
+        T = float(r["target_weight"] or 0.0) / 100.0 * deployable
+        weight_now = v / deployable * 100.0 if deployable > 0 else 0.0
+        if r["status"] == "exiting":
+            if held <= 0:
+                skipped.append({"ticker": t, "reason": "nothing is held"})
+                continue
+            raw = held if fraction == 1.0 else sizing.resolve_sell_quantity(held, fraction)
+            qty, why = sizing.resolve_sell_quantity_min_notional(
+                held, raw, price, min_notional=sizing.MIN_SELL_NOTIONAL_USD, bump_to_min=True)
+            if fraction == 1.0 and qty > 0:
+                qty = round(held, 6)
+            if qty <= 0:
+                skipped.append({"ticker": t, "reason": f"the exit is too small to send ({why})"})
+                continue
+            sells.append({"ticker": t, "side": "sell", "quantity": qty, "quote": price,
+                          "quote_source": qsrc, "weight_now": weight_now,
+                          "target_weight": float(r["target_weight"] or 0.0), "exit": True,
+                          "band": r.get("band")})
+            continue
+        gap = T - v
+        if side_rule and side_rule.get("side") == "sell" and gap >= 0:
+            raise ProposalError(f"{t} is not above its target, so this event allows no sell")
+        if side_rule and side_rule.get("side") == "buy" and gap <= 0:
+            raise ProposalError(f"{t} is at or above its target, so this event allows no buy")
+        if only_side == "buy" and gap <= 0:
+            skipped.append({"ticker": t, "reason": "it is at or above its target"})
+            continue
+        if abs(gap) < min_notional:
+            skipped.append({"ticker": t, "reason": f"it is within ${min_notional:.2f} of its target"})
+            continue
+        if gap > 0:
+            emax = _f(r.get("entry_price_max"))
+            if emax is not None and price > emax:
+                skipped.append({"ticker": t, "reason": f"its price ${price:,.2f} is above the ${emax:,.2f} entry limit"})
+                continue
+            want = round(gap * fraction, 2)
+            if want < min_notional:
+                skipped.append({"ticker": t, "reason": f"the buy is under ${min_notional:.2f}"})
+                continue
+            buy_wants.append({"ticker": t, "side": "buy", "want": want, "gap": gap, "quote": price,
+                              "quote_source": qsrc, "weight_now": weight_now,
+                              "target_weight": float(r["target_weight"] or 0.0), "band": r.get("band")})
+        else:
+            raw = sizing.resolve_target_sell_quantity(held, price, v, T)
+            raw = round(raw * fraction, 6)
+            qty, why = sizing.resolve_sell_quantity_min_notional(
+                held, raw, price, min_notional=min_notional, bump_to_min=False)
+            if qty <= 0:
+                skipped.append({"ticker": t, "reason": f"the trim is too small to send ({why})"})
+                continue
+            sells.append({"ticker": t, "side": "sell", "quantity": qty, "quote": price,
+                          "quote_source": qsrc, "weight_now": weight_now,
+                          "target_weight": float(r["target_weight"] or 0.0), "exit": False,
+                          "band": r.get("band")})
+    return sells, buy_wants, skipped
+
+
 def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None, rationale: str,
                 evidence=None, created_by: str, now_dt=None, role: Optional[str] = None,
                 turn_owner_ids=None, python_origin: Optional[str] = None,
@@ -923,13 +998,13 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
         money_text = (f"cash is ${bp:,.2f}, and the plan keeps {floor_pct:g}% of the account "
                       f"(${cash_floor_dollars:,.2f}) in cash")
 
-    sells, buy_wants, skipped, buys = [], [], [], []
+    price_of = (lambda t: _leg_quote(conn, t, now_dt, yf_price_fn, snap_override))
+    buy_wants, skipped, buys = [], [], []
     plan = None
     # A requote of a sized trade keeps the owner's sizes and carries the card's plan move
     # (the plan moves only when an order fills, so nothing of it is applied yet).
     sized = bool(orders) or (requote_of is not None and bool(old_payload.get("sized")))
     if sized:
-        price_of = (lambda t: _leg_quote(conn, t, now_dt, yf_price_fn, snap_override))
         if orders:
             sells, buys = _size_orders(rows, base, orders, fund_from, cash_ticker=cash_ticker, price_of=price_of,
                                        min_notional=min_notional, money=money, money_text=money_text,
@@ -946,70 +1021,10 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
                     if ch["ticker"] == leg["ticker"]:
                         leg["target_weight"] = float(ch["target_weight"])
         tickers = [t for t in tickers if t in {l["ticker"] for l in sells + buys}]
-    for t in ([] if sized else tickers):
-        r = rows[t]
-        if t == cash_ticker:
-            skipped.append({"ticker": t, "reason": "the cash sleeve is held as cash; it gets no leg"})
-            continue
-        price, qsrc = _leg_quote(conn, t, now_dt, yf_price_fn, snap_override)
-        if price is None:
-            raise ProposalError(f"no quote for {t}; refresh the portfolio first")
-        held = base["quantities"].get(t, 0.0)
-        v = base["values"].get(t, 0.0)
-        T = float(r["target_weight"] or 0.0) / 100.0 * deployable
-        weight_now = v / deployable * 100.0 if deployable > 0 else 0.0
-        if r["status"] == "exiting":
-            if held <= 0:
-                skipped.append({"ticker": t, "reason": "nothing is held"})
-                continue
-            raw = held if fraction == 1.0 else sizing.resolve_sell_quantity(held, fraction)
-            qty, why = sizing.resolve_sell_quantity_min_notional(
-                held, raw, price, min_notional=sizing.MIN_SELL_NOTIONAL_USD, bump_to_min=True)
-            if fraction == 1.0 and qty > 0:
-                qty = round(held, 6)
-            if qty <= 0:
-                skipped.append({"ticker": t, "reason": f"the exit is too small to send ({why})"})
-                continue
-            sells.append({"ticker": t, "side": "sell", "quantity": qty, "quote": price,
-                          "quote_source": qsrc, "weight_now": weight_now,
-                          "target_weight": float(r["target_weight"] or 0.0), "exit": True,
-                          "band": r.get("band")})
-            continue
-        gap = T - v
-        if side_rule and side_rule.get("side") == "sell" and gap >= 0:
-            raise ProposalError(f"{t} is not above its target, so this event allows no sell")
-        if side_rule and side_rule.get("side") == "buy" and gap <= 0:
-            raise ProposalError(f"{t} is at or above its target, so this event allows no buy")
-        if only_side == "buy" and gap <= 0:
-            skipped.append({"ticker": t, "reason": "it is at or above its target"})
-            continue
-        if abs(gap) < min_notional:
-            skipped.append({"ticker": t, "reason": f"it is within ${min_notional:.2f} of its target"})
-            continue
-        if gap > 0:
-            emax = _f(r.get("entry_price_max"))
-            if emax is not None and price > emax:
-                skipped.append({"ticker": t, "reason": f"its price ${price:,.2f} is above the ${emax:,.2f} entry limit"})
-                continue
-            want = round(gap * fraction, 2)
-            if want < min_notional:
-                skipped.append({"ticker": t, "reason": f"the buy is under ${min_notional:.2f}"})
-                continue
-            buy_wants.append({"ticker": t, "side": "buy", "want": want, "gap": gap, "quote": price,
-                              "quote_source": qsrc, "weight_now": weight_now,
-                              "target_weight": float(r["target_weight"] or 0.0), "band": r.get("band")})
-        else:
-            raw = sizing.resolve_target_sell_quantity(held, price, v, T)
-            raw = round(raw * fraction, 6)
-            qty, why = sizing.resolve_sell_quantity_min_notional(
-                held, raw, price, min_notional=min_notional, bump_to_min=False)
-            if qty <= 0:
-                skipped.append({"ticker": t, "reason": f"the trim is too small to send ({why})"})
-                continue
-            sells.append({"ticker": t, "side": "sell", "quantity": qty, "quote": price,
-                          "quote_source": qsrc, "weight_now": weight_now,
-                          "target_weight": float(r["target_weight"] or 0.0), "exit": False,
-                          "band": r.get("band")})
+    else:
+        sells, buy_wants, skipped = _target_legs(rows, tickers, base, cash_ticker=cash_ticker, price_of=price_of,
+                                                 fraction=fraction, side_rule=side_rule, only_side=only_side,
+                                                 min_notional=min_notional)
 
     # Buys may use the estimated sell proceeds; scale pro rata when short. The sized orders
     # of an owner trade are already checked against the money (no scaling).

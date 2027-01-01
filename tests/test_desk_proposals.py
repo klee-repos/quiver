@@ -1373,10 +1373,49 @@ def case_order_types():
             r.ok(f"order_types: {label} is refused", e is not None and want in e, e)
 
 
+def case_target_skips():
+    """A trade to target says why a name gets no leg."""
+    def why(tickers, fraction=1.0, *, positions, exiting=(), prices=None, **kw):
+        with case() as c:
+            c.snap(positions=positions)
+            for t in exiting:
+                c.led.set_holding_status(c.gid(), t, "exiting", c.now())
+            if prices is not None:
+                kw["yf_price_fn"] = prices
+            return refusal(lambda: owner_trade(c, tickers, fraction, **kw))
+
+    def skipped(*reasons):
+        return ("no order to propose (" + "; ".join(reasons) + "). To own more or less than the plan, give orders "
+                "with a dollar size or a new planned share: Python moves the plan to fit")
+
+    held = {"ANET": 2, "CEG": 1, "SGOV": 11}
+    r.eq("skips: the cash sleeve", why(["SGOV"], positions=held),
+         skipped("SGOV: the cash sleeve is held as cash; it gets no leg"))
+    r.eq("skips: an exit with nothing held", why(["ANET"], positions={"CEG": 1, "SGOV": 11}, exiting=["ANET"]),
+         skipped("ANET: nothing is held"))
+    e = why(["ANET"], positions={"ANET": 0.005, "CEG": 1, "SGOV": 11}, exiting=["ANET"])
+    r.ok("skips: an exit under $1", e is not None and "ANET: the exit is too small to send (skip_dust)" in e, e)
+    # ANET's gap is $425 - 0.75 x its value: 3.724444 sh leaves +$6, 3.831111 sh leaves -$6.
+    r.eq("skips: half of a $6 buy", why(["ANET"], 0.5, positions={**held, "ANET": 3.724444}),
+         skipped("ANET: the buy is under $5.00"))
+    r.eq("skips: half of a $6 trim", why(["ANET"], 0.5, positions={**held, "ANET": 3.831111}),
+         skipped("ANET: the trim is too small to send (skip_below_min)"))
+    r.eq("skips: within the minimum of the target", why(["ANET"], positions={**held, "ANET": 3.78}),
+         skipped("ANET: it is within $5.00 of its target"))
+    r.eq("skips: buys only leaves a name above target", why(["ANET"], positions={**held, "ANET": 5}, only_side="buy"),
+         skipped("ANET: it is at or above its target"))
+    with case() as c:
+        # CEG is in the book, but it is not held and neither the snapshot nor yfinance prices it.
+        c.snap(positions={"ANET": 2, "SGOV": 11}, quotes={"ANET": 150.0, "SGOV": 100.0})
+        r.eq("skips: a name with no quote refuses the whole trade",
+             refusal(lambda: owner_trade(c, ["ANET", "CEG"], yf_price_fn=FakePrices({"ANET": 150.0}))),
+             "no quote for CEG; refresh the portfolio first")
+
+
 CASES = [case_refuse, case_buy, case_sell, case_entry_max, case_order_scale, case_reserve, case_origin_event,
          case_anti_flip, case_origin_owner, case_supersede, case_expiry, case_card, case_drift, case_quote_source,
          case_verdict_table, case_desk_news, case_owner_quote, case_leg_end, case_requote_copy, case_owner_sized,
-         case_owner_sized_requote, case_order_types]
+         case_owner_sized_requote, case_order_types, case_target_skips]
 
 if __name__ == "__main__":
     for fn in CASES:
