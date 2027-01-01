@@ -664,8 +664,38 @@ def case_corrupt_gzip():
             clock.unpin()
 
 
+def case_nport_not_xml():
+    """An N-PORT reply that is not XML is reported by the sweep, which goes on. A load of the fund
+    still fails, so desk-seed does not mark it loaded."""
+    page = "<!DOCTYPE html><html><head><meta charset='utf-8'></head><body>Try again later<br></body></html>"
+    cut = fx("nport_soxx")[:2000]
+    for name, routes in (("feed", soxx_routes(feed=page)), ("document", soxx_routes(nport=cut))):
+        clock = FakeClock(NOW).pin_market()
+        try:
+            with temp_root() as root:
+                no_nport = drop_feed_entries(fx("feed_soxx"), "NPORT-P")
+                seed_desk(root, book=SOXX_BOOK, opener=Routes(extra=soxx_routes(feed=no_nport)))
+                led = root.led()
+                with led.connect() as conn:          # a name that sorts after SOXX
+                    store.upsert_company(conn, ticker="TSM", kind="company", status="watch", now=NOW,
+                                         cik="0001046179")
+                out, _ = run_sweep(root, led, extra=routes)
+                r.ok(f"nport {name}: the sweep reports the bad answer",
+                     any(x.startswith("SOXX: bad N-PORT XML: ") for x in out["errors"]), out["errors"])
+                r.ok(f"nport {name}: the names after the fund are still swept",
+                     "TSM" in out.get("baselined", []), out.get("baselined"))
+                r.raises(f"nport {name}: loading the fund still fails", lambda: events.load_company(
+                    led, "SOXX", settings=settings_of(root, led), seams=seams(opener=Routes(extra=routes))),
+                    SyntaxError)             # the base class of ElementTree.ParseError
+                out, _ = run_sweep(root, led, extra=soxx_routes())
+                r.eq(f"nport {name}: a later sweep stores the N-PORT", out["nport"], ["SOXX"])
+        finally:
+            clock.unpin()
+
+
 CASES = [case_dedup, case_holding, case_lookthrough, case_others, case_queue, case_queue_news_group,
-         case_companyfacts_down, case_corrupt_gzip]
+         case_companyfacts_down, case_corrupt_gzip,
+         case_nport_not_xml]
 
 if __name__ == "__main__":
     for case in CASES:
