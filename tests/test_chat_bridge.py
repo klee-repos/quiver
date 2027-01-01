@@ -589,6 +589,43 @@ def case_broker_watch():
         r.eq("watch: a running execute job -> no note", texts(w)[before:], [])
 
 
+def case_broker_watch_confirm():
+    # A Confirm that wakes the broker queues no execute job: a cancel card queues a query job,
+    # a plan change whose trade waits on a snapshot queues a snapshot job. The watch must
+    # look at that job, and speak only while it is still queued.
+    import run_broker
+    for label, change, kind in (
+            ("cancel", {"kind": "cancel_order", "order_id": "6a8e4b1c-0000-4b1c-9d2e-1a2b3c4d5e6f",
+                        "ticker": "ANET", "about": "buy 2 at $148.50"}, "query"),
+            ("follow_up", {"kind": "set_weights", "changes": [{"ticker": "ANET", "target_weight": 12}]},
+             "snapshot")):
+        for started in (True, False):
+            with world(seeded=True) as w:
+                tools = w.chat.tools
+                led = w.root.led()
+                with led.transaction() as conn:
+                    pid = proposals.build_change(conn, w.root.cfg(), change=change, rationale="You asked.",
+                                                 created_by="desk", now_dt=w.fc.now)["proposal_id"]
+                box = outbox.Outbox(led, transport=w.tg, chat_id=OWNER, clock=w.boxclk.monotonic,
+                                    sleep=w.boxclk.sleep)
+                outbox.send_change_card(led, box, w.root.cfg(), pid, now_dt=w.fc.now)
+                fresh_poll(w)
+                tap(w, prop_row(w, pid), "a", qid="qc")
+                poll(w)
+                what = f"watch {label}, job {'started' if started else 'queued'}"
+                jobs = rows(w, "SELECT id, kind, status FROM broker_jobs")
+                r.eq(f"{what}: Confirm queued one broker job", [(j["kind"], j["status"]) for j in jobs],
+                     [(kind, "queued")])
+                if started:
+                    b = run_broker.Broker(led=led, cfg=w.root.cfg(), box=box)
+                    b.mark(jobs[0]["id"], "running")
+                    b.mark(jobs[0]["id"], "done")
+                w.fc.advance(chat_bridge.BROKER_WATCH_S + 1)
+                tools.on_poll()
+                r.eq(f"{what}: the note", texts(w).count(f"The broker has not started #{pid} yet."),
+                     0 if started else 1)
+
+
 # --- taps -----------------------------------------------------------------------------
 
 def case_tap_order():
@@ -1479,6 +1516,7 @@ CASES = [
     ("offline_tap_59s", case_offline_tap_59s),
     ("offline_tap_restart", case_offline_tap_restart),
     ("broker_watch", case_broker_watch),
+    ("broker_watch_confirm", case_broker_watch_confirm),
     ("tap_order", case_tap_order),
     ("tap_refusal_reason", case_tap_refusal_reason),
     ("tap_held", case_tap_held),
