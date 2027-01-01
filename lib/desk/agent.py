@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from lib.desk import guard
+from lib.telegram import _recipients as split_chat_ids
 
 DEFAULT_MODELS = {
     "QUIVER_DESK_MODEL": "claude-sonnet-5-5",
@@ -92,7 +93,7 @@ class Secrets:
 
     @property
     def owner_ids(self) -> list:
-        return [s for s in self.telegram_allowed_chat_ids.replace(",", " ").split() if s]
+        return split_chat_ids(self.telegram_allowed_chat_ids)
 
     def __repr__(self) -> str:  # never print a secret by accident
         return "Secrets(<redacted>)"
