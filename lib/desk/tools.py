@@ -85,7 +85,6 @@ class ToolContext:
     seams: object = None
     render: Callable = None
     yf_price_fn: Callable = None
-    yf_time_fn: Callable = None
     screen_fn: Callable = None
     efts_fn: Callable = None
     fetch_fn: Callable = None
