@@ -2416,10 +2416,11 @@ def t_child():
                                      ("by itself", "os.kill(os.getpid(), 9)", 30, -9)):
         try:
             code, out, _ = run_broker.default_runner([PY, "-c", head + tail], dict(os.environ), timeout, str(REPO))
-            got = (code, out.splitlines()[0])
+            got = (code, out)
         except UnicodeDecodeError as e:
             got = f"UnicodeDecodeError: {e}"
-        r.eq(f"child: output cut inside a character {how} is still returned", got, (want, line))
+        # all of it: the audit reads every line, so only the broken character may differ
+        r.eq(f"child: output cut inside a character {how} is still returned", got, (want, line + "\n\ufffd"))
 
 
 # =============================================================================================
