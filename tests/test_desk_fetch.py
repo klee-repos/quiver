@@ -7,6 +7,7 @@ against a loopback ``http.server`` with ``fetch_url``'s checks bypassed.
 from __future__ import annotations
 
 import http.server
+import logging
 import threading
 
 from desk_fakes import FakeClock, FakeConn, FakeResolver, Results, fx, fx_bytes, temp_root
@@ -208,15 +209,26 @@ with temp_root() as root, root.led().connect() as db:
 
 # --- charset ---------------------------------------------------------------------
 PAGE = "<html><head><title>Café</title></head><body>Orders rose.</body></html>".encode("utf-8")
-for charset in ("utf8mb4", "none", "binary", "base64"):
+for charset in ("utf8mb4", "none", "binary", "base64", "undefined", "idna"):
     for kind, body, text in (("text/html", PAGE, "Orders rose."), ("text/plain", b"Orders rose.", "Orders rose.")):
         res, conn = _fake({"example.com": ["93.184.216.34"]})
         conn.add("93.184.216.34", "/c", 200, body, {"Content-Type": f"{kind}; charset={charset}"})
         try:
             got = documents.fetch_url("https://example.com/c", resolver=res, connector=conn)["text"]
-        except LookupError as e:
-            got = f"LookupError: {e}"
+        except (LookupError, UnicodeError) as e:
+            got = f"{type(e).__name__}: {e}"
         r.eq(f"charset: {kind} with charset={charset} reads as UTF-8", got.strip(), text)
+res, conn = _fake({"example.com": ["93.184.216.34"]})
+conn.add("93.184.216.34", "/c", 200, "Café".encode("utf-8"), {"Content-Type": "text/plain; charset=utf8mb4"})
+logged, handler = [], logging.Handler(logging.WARNING)
+handler.emit = lambda rec: logged.append(rec.getMessage())
+documents.log.addHandler(handler)
+try:
+    got = documents.fetch_url("https://example.com/c", resolver=res, connector=conn)["text"]
+finally:
+    documents.log.removeHandler(handler)
+r.eq("charset: non-ASCII UTF-8 survives an unknown label", got, "Café")
+r.ok("charset: the log names the unknown label", any("utf8mb4" in x for x in logged), logged)
 res, conn = _fake({"example.com": ["93.184.216.34"]})
 conn.add("93.184.216.34", "/c", 200, "Café".encode("cp1252"), {"Content-Type": "text/plain; charset=windows-1252"})
 r.eq("charset: a known charset is still used",

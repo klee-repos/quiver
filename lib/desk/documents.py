@@ -195,11 +195,13 @@ def _charset(content_type: str) -> str:
 
 
 def _decode(body: bytes, content_type: str) -> str:
-    """``body`` as text in the charset the server names. UTF-8 when Python has no text codec
-    of that name (``utf8mb4``, ``none``, ``binary``)."""
+    """``body`` as text in the charset the server names. UTF-8, with a log line, when Python
+    cannot decode by that name (``utf8mb4``, ``none``, ``binary``, ``undefined``)."""
+    label = _charset(content_type)
     try:
-        return body.decode(_charset(content_type), "replace")
-    except LookupError:
+        return body.decode(label, "replace")
+    except (LookupError, UnicodeError):  # UnicodeError: the codecs ``undefined`` and ``idna``
+        log.warning("unusable charset %r, read as UTF-8", label[:80])
         return body.decode("utf-8", "replace")
 
 
