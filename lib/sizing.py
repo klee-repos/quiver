@@ -107,11 +107,10 @@ def resolve_sell_quantity_min_notional(
     return (bumped, "bumped_to_min")
 
 
-def room_under_target(target_dollars: float, current_mv: float,
-                      upper_band_dollars: float = 0.0) -> float:
-    """Dollars of headroom before a holding reaches its target weight (+ band):
-    max(0, target + band - current). A name at or above target has 0 room."""
-    return max(0.0, target_dollars + upper_band_dollars - current_mv)
+def room_under_target(target_dollars: float, current_mv: float) -> float:
+    """Dollars of headroom before a holding reaches its target weight:
+    max(0, target - current). A name at or above target has 0 room."""
+    return max(0.0, target_dollars - current_mv)
 
 
 def resolve_target_sell_quantity(

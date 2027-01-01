@@ -94,7 +94,6 @@ def prune_dir(
     *,
     archiver: Optional[Archiver] = None,
     now_ts: Optional[float] = None,
-    recursive: bool = True,
 ) -> dict:
     """Archive-then-delete files older than ``keep_days`` under ``directory``.
 
@@ -112,8 +111,7 @@ def prune_dir(
     offloads = not isinstance(arch, LocalArchiver)
 
     entries: List[Tuple[str, float]] = []
-    walker = d.rglob("*") if recursive else d.glob("*")
-    for f in walker:
+    for f in d.rglob("*"):
         try:
             if not f.is_file():
                 continue

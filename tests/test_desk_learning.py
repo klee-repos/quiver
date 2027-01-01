@@ -251,6 +251,9 @@ def case_grade():
             d = c.execute("SELECT outcome, resolved_at FROM forecasts WHERE id=?", (dead,)).fetchone()
             r.ok("grade: a name whose closes stopped ends void (no outcome)", d[0] is None and d[1] is not None, tuple(d))
             r.eq("grade: a void forecast counts in no score", learning.calibration(c)["void"], 1)
+            r.eq("grade: a ticker's calibration holds that name only, in any case",
+                 (learning.calibration(c, ticker="zzz")["forecasts"], learning.calibration(c)["forecasts"] > 1),
+                 (1, True))
 
 
 def case_failed_fetch():

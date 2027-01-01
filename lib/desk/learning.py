@@ -380,18 +380,12 @@ def _side_stats(rows: list) -> dict:
     return out
 
 
-def calibration(conn, *, ticker: Optional[str] = None, created_by: Optional[str] = None) -> dict:
+def calibration(conn, *, ticker: Optional[str] = None) -> dict:
     """The track record of the journal. Every number comes from graded rows only."""
     sql, args = "SELECT f.*, p.state AS card_state FROM forecasts f LEFT JOIN proposals p ON p.id=f.proposal_id", []
-    where = []
     if ticker:
-        where.append("f.ticker=?")
+        sql += " WHERE f.ticker=?"
         args.append(str(ticker).upper())
-    if created_by:
-        where.append("f.created_by=?")
-        args.append(created_by)
-    if where:
-        sql += " WHERE " + " AND ".join(where)
     rows = [_row(r) for r in conn.execute(sql + " ORDER BY f.id", args).fetchall()]
     resolved = [r for r in rows if r["outcome"] is not None]
     pending = [r for r in rows if r["resolved_at"] is None]
