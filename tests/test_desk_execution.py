@@ -1792,6 +1792,11 @@ def t_commit():
             if want == "placing":
                 r.eq(f"commit: {label} keeps submitted_at and ref_id", (leg["submitted_at"] is not None, leg["ref_id"]),
                      (True, fields["ref_id"]))
+                # The broker's answer is kept on the leg: a text as {"text": ...}, an object as it is.
+                body = results[0] if results else None
+                if isinstance(body, list):
+                    body = {"text": body[0]["text"]}
+                r.eq(f"commit: {label} keeps the broker's answer", json.loads(leg["result_json"] or "null"), body)
     with case("commit env") as c:
         pid, env, fields = placing_leg(c)
         code, out, _ = c.cli("exec-commit", "--proposal", pid, "--input", c.write("res.json", {"place_equity_order": []}),
