@@ -109,16 +109,8 @@ def _f(v) -> Optional[float]:
     return x if x == x else None
 
 
-def _now_dt():
-    return store.utc_now()
-
-
 def kill_active(cfg: Config) -> bool:
     return os.path.exists(cfg.kill_switch_file)
-
-
-def today() -> str:
-    return market.trading_day_et()
 
 
 LOSS_HALT_PREFIX = "daily loss "        # how the halt_reason of a daily-loss halt starts
@@ -224,7 +216,7 @@ def prefetch_prices(led, tickers=(), *, now_dt=None, yf_price_fn=None):
     for every book name, every snapshot position and ``tickers`` that has no fresh snapshot
     quote, and answers from that cache inside it. No write lock waits on a network call.
     A name the cache does not hold still asks yfinance (rare: a name outside the book)."""
-    now_dt = now_dt or _now_dt()
+    now_dt = now_dt or store.utc_now()
     fn = yf_price_fn or quotes.yf_last_price
     with led.connect() as conn:
         goal = active_goal(conn)
@@ -782,7 +774,7 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
     The money rule: an owner trade, and the follow-up of a change the owner made in chat
     (``money_rule="owner"``), may spend the cash that the plan keeps; the buffer and a set
     ``cash_floor_pct`` still bind. Every other trade keeps the plan's cash share."""
-    now_dt = now_dt or _now_dt()
+    now_dt = now_dt or store.utc_now()
     now = store.iso(now_dt)
     orders = list(orders or [])
     if orders:
@@ -858,7 +850,7 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
     if kind_origin in ("event", "owner", "drift") and requote_of is None:
         if kill_active(cfg):
             raise ProposalError("trading is stopped on the box (KILL); no new trade proposal")
-        if led.is_halted(today(), conn=conn):
+        if led.is_halted(market.trading_day_et(), conn=conn):
             raise ProposalError("trading is halted for today after the daily-loss check")
 
     # The book.
@@ -1292,15 +1284,15 @@ def trade_card_model(conn, built: dict, *, now_dt=None) -> dict:
     payload = store.loads(prop.get("payload_json"), {}) or {}
     model = {"id": prop["id"], "origin": prop["origin"], "rationale": prop["rationale"],
              "legs": built["legs"], "skipped": built["skipped"], "scaled": built["scaled"],
-             "expires_at": prop["expires_at"], "now": store.iso(now_dt or _now_dt()),
+             "expires_at": prop["expires_at"], "now": store.iso(now_dt or store.utc_now()),
              "evidence": store.loads(prop["evidence_json"], []), "drift": prop["origin"] == "drift",
              "plan": payload.get("plan"),
              "cash": payload.get("cash") if payload.get("money_rule") == "owner" else None}
-    held = market.held_send_et(now_dt or _now_dt())
+    held = market.held_send_et(now_dt or store.utc_now())
     if held is not None:
         # The market cannot take the order now: a tap approves it and holds it to this time.
         model["send_at"] = store.iso(held[0])
-        model["closing"] = market.is_open_at(now_dt or _now_dt())
+        model["closing"] = market.is_open_at(now_dt or store.utc_now())
     if prop["owner_message_id"] is not None:
         row = conn.execute("SELECT text, created_at FROM chat_messages WHERE role='owner' "
                            "AND tg_message_id=? ORDER BY id DESC LIMIT 1",
@@ -1512,10 +1504,11 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
                    buy_below=buy_below, trim_above=trim_above,
                    evidence=list(change.get("evidence") or []))
     elif kind == "resume_trading":
-        if not _is_halted_conn(conn, today()):
+        if not _is_halted_conn(conn, market.trading_day_et()):
             raise ProposalError("trading is not halted today")
         # The card names the halt: a daily-loss halt and an audit halt set the same flag.
-        row = conn.execute("SELECT halt_reason FROM day_baseline WHERE trade_date=?", (today(),)).fetchone()
+        row = conn.execute("SELECT halt_reason FROM day_baseline WHERE trade_date=?",
+                           (market.trading_day_et(),)).fetchone()
         out["halt_reason"] = str(row[0] or "") if row else ""
     return out
 
@@ -1543,7 +1536,7 @@ def follow_up_tickers(conn, cfg, change: dict) -> list:
 def build_change(conn, cfg: Config, *, change: dict, rationale: str, evidence=None,
                  created_by: str, now_dt=None) -> dict:
     """Validate and store one pending change proposal. Returns ``{proposal_id, change}``."""
-    now_dt = now_dt or _now_dt()
+    now_dt = now_dt or store.utc_now()
     rationale = str(rationale or "").strip()
     if not rationale or len(rationale) > 280:
         raise ProposalError("give a rationale of 280 characters or fewer")
@@ -1625,7 +1618,7 @@ def change_preview(conn, cfg: Config, norm: dict, *, now_dt=None, yf_price_fn=No
     snap = latest_snapshot(conn)
     if snap is None:
         return "Then I'll propose the trades once I have a fresh portfolio snapshot."
-    now_dt = now_dt or _now_dt()
+    now_dt = now_dt or store.utc_now()
     yf_price_fn = yf_price_fn or quotes.yf_last_price
     base = valuation_base(conn, snap, now_dt, yf_price_fn)
     dep = base["deployable"]
@@ -1677,7 +1670,7 @@ def apply_change(led, conn, cfg: Config, proposal: dict, *, now_dt=None) -> dict
 
     This is the only code that writes a risk setting (``set_risk``) or lifts a halt
     (``resume_trading``). Only a Confirm (a tap or a typed yes) reaches it."""
-    now_dt = now_dt or _now_dt()
+    now_dt = now_dt or store.utc_now()
     now = store.iso(now_dt)
     payload = store.loads(proposal["payload_json"], {}) or {}
     norm = validate_change(conn, cfg, payload.get("change") or {}, now_dt=now_dt)
@@ -1708,14 +1701,14 @@ def apply_change(led, conn, cfg: Config, proposal: dict, *, now_dt=None) -> dict
         desk_settings.write(conn, norm["key"], norm["value"], now, pid)
         log("risk", norm.get("old"), norm["value"], f"set_risk {norm['key']}")
     elif kind == "resume_trading":
-        n = led.clear_halt(today(), f"resumed by owner, proposal {pid}", conn=conn)
+        n = led.clear_halt(market.trading_day_et(), f"resumed by owner, proposal {pid}", conn=conn)
         if n != 1:
             raise ProposalError("trading is not halted today")
         # A lifted daily-loss halt: the loss its card reported does not halt the day again
         # (``execution._daily_loss``). Any other halt, an audit halt say, waives no loss.
-        equity = store.get_state(conn, loss_halt_key(today()))
+        equity = store.get_state(conn, loss_halt_key(market.trading_day_et()))
         if norm["halt_reason"].startswith(LOSS_HALT_PREFIX) and equity is not None:
-            store.set_state(conn, resumed_equity_key(today()), equity)
+            store.set_state(conn, resumed_equity_key(market.trading_day_et()), equity)
         log("status", "halted", "resumed", kind)
     return {"change": norm, "superseded": []}
 
@@ -1834,7 +1827,7 @@ def apply_owner_change(led, conn, cfg: Config, *, change: dict, rationale: str, 
     risk setting or the halt (TAP_ONLY_KINDS keep their Confirm tap). Returns
     ``{proposal_id, change, before, superseded}``: ``before`` holds the planned shares
     before the change, ``superseded`` the cards it replaced."""
-    now_dt = now_dt or _now_dt()
+    now_dt = now_dt or store.utc_now()
     now = store.iso(now_dt)
     if role != "desk":
         raise ProposalError("only the desk applies a change from the owner's message")
@@ -1967,7 +1960,7 @@ def build_follow_up(led, conn, cfg: Config, change_proposal: dict, *, now_dt=Non
     ``{"built": result}``, ``{"waiting": True}`` when the snapshot is stale (the caller
     queues a snapshot job), ``{"none": True}`` when no trade follows, or
     ``{"refused": text}``."""
-    now_dt = now_dt or _now_dt()
+    now_dt = now_dt or store.utc_now()
     payload = store.loads(change_proposal["payload_json"], {}) or {}
     norm = payload.get("change") or {}
     tickers = follow_up_tickers(conn, cfg, norm)

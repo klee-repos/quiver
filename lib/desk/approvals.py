@@ -69,7 +69,7 @@ def _state_answer(prop: dict) -> dict:
 
 def trade_gate(led, cfg: Config, prop: dict, now_dt, held=None) -> Optional[str]:
     """The first check-4 reason that fails, as the owner's text; None when all pass. The
-    market hours are not a reason: ``held_send_et`` holds the order instead. The halt
+    market hours are not a reason: ``market.held_send_et`` holds the order instead. The halt
     binds the day the order goes: today, or the send day of a held order."""
     close_txt = market.fmt_et(store.parse_ts(prop["expires_at"]))
     if os.path.exists(cfg.kill_switch_file):
@@ -79,12 +79,6 @@ def trade_gate(led, cfg: Config, prop: dict, now_dt, held=None) -> Optional[str]
         return ("Trading is halted for today after the daily-loss check. "
                 "Ask me to propose resume_trading to lift it.")
     return None
-
-
-def held_send_et(now_dt):
-    """``(send_dt, close_dt)`` when the order must wait for the session; None when it can
-    go at once."""
-    return market.held_send_et(now_dt)
 
 
 def handle_tap(led, cfg: Config, *, callback_data: str, from_id, chat_id, message_id,
@@ -119,7 +113,7 @@ def handle_tap(led, cfg: Config, *, callback_data: str, from_id, chat_id, messag
     if action == "r":
         return _reject(led, prop, from_id, now)
     if prop["kind"] == "trade":
-        held = held_send_et(now_dt)
+        held = market.held_send_et(now_dt)
         why = trade_gate(led, cfg, prop, now_dt, held)
         if why:
             return _result(why, label=None, proposal_id=pid)
@@ -476,7 +470,7 @@ def handle_words(led, cfg: Config, *, chat_id, owner_message_id, from_id, owner_
             res = _result("Expired", label="Expired", proposal_id=pid,
                           messages=[f"#{pid} expired before your reply. Ask me for fresh numbers."])
         elif target["kind"] == "trade":
-            held = held_send_et(now_dt)
+            held = market.held_send_et(now_dt)
             why = trade_gate(led, cfg, target, now_dt, held)
             if why:
                 res = _result(why, proposal_id=pid, messages=[why])

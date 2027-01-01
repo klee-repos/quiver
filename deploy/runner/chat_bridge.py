@@ -186,9 +186,6 @@ class DeskTools(Toolbox):
         with self.led.connect() as c:
             store.set_state(c, key, value)
 
-    def send_text(self, text, *, source="system"):
-        return self.box.send(text, source=source)
-
     def _caller(self, name):
         return lambda **args: self._desk_call(name, args)
 
@@ -643,7 +640,7 @@ class DeskTools(Toolbox):
                 row = c.execute("SELECT 1 FROM broker_jobs WHERE kind='execute' AND proposal_id=? AND "
                                 "status != 'queued'", (pid,)).fetchone()
             if not row:
-                self.send_text(f"The broker has not started #{pid} yet.", source="system")
+                self.box.send(f"The broker has not started #{pid} yet.", source="system")
                 out.append(pid)
         return out
 
@@ -692,7 +689,7 @@ class DeskTools(Toolbox):
             if hold_messages:
                 self.ts.after.append(("text", m, None))
             else:
-                self.send_text(m, source="proposal")
+                self.box.send(m, source="proposal")
         for old in res.get("superseded", []) or []:
             self._relabel(old)
         if res.get("cards") and res.get("proposal_id"):
