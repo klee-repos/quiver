@@ -443,6 +443,25 @@ def _tolerance(conn) -> float:
     return float(desk_settings.effective(conn, load_config(ROOT / "config.yaml"))["requote_tolerance_pct"])
 
 
+def _reviews_leg(ti: dict, leg) -> bool:
+    """The review call is for this leg: its symbol, side, type and size, and the prices of a
+    limit or stop leg. A limit or stop leg and a sale are sized in shares, a market buy in
+    dollars; the call must not carry the other size."""
+    if str(ti.get("symbol") or "") != leg["ticker"] or str(ti.get("side") or "") != leg["side"] \
+            or str(ti.get("type") or "") != str(leg["type"] or ""):
+        return False
+    styled = _styled(leg)
+    if styled or leg["side"] == "sell":
+        size, other, places = "quantity", "dollar_amount", 6
+    else:
+        size, other, places = "dollar_amount", "quantity", 2
+    if ti.get(size) in (None, "") or ti.get(other) not in (None, ""):
+        return False
+    if _dec(ti.get(size), places) != _dec(leg[size], places):
+        return False
+    return not styled or _prices_match(ti, leg)
+
+
 def record_review(payload: dict, *, env=None, now=None, conn=None) -> tuple:
     """Write the review onto the matching ``checked``/``placing`` leg (matched on the
     review call's own ``tool_input``). Returns (review_ok, reason)."""
@@ -457,28 +476,7 @@ def record_review(payload: dict, *, env=None, now=None, conn=None) -> tuple:
     try:
         legs = conn.execute("SELECT * FROM orders WHERE proposal_id=? AND state IN ('checked','placing')",
                             (int(pid),)).fetchall()
-        match = None
-        for leg in legs:
-            if str(ti.get("symbol") or "") != leg["ticker"] or str(ti.get("side") or "") != leg["side"] \
-                    or str(ti.get("type") or "") != str(leg["type"] or ""):
-                continue
-            if _styled(leg):
-                if ti.get("quantity") in (None, "") or ti.get("dollar_amount") not in (None, ""):
-                    continue
-                if _dec(ti.get("quantity"), 6) != _dec(leg["quantity"], 6) or not _prices_match(ti, leg):
-                    continue
-            elif leg["side"] == "sell":
-                if ti.get("quantity") in (None, "") or ti.get("dollar_amount") not in (None, ""):
-                    continue
-                if _dec(ti.get("quantity"), 6) != _dec(leg["quantity"], 6):
-                    continue
-            else:
-                if ti.get("dollar_amount") in (None, "") or ti.get("quantity") not in (None, ""):
-                    continue
-                if _dec(ti.get("dollar_amount"), 2) != _dec(leg["dollar_amount"], 2):
-                    continue
-            match = leg
-            break
+        match = next((leg for leg in legs if _reviews_leg(ti, leg)), None)
         if match is None:
             return 0, "no checked leg matches this review"
         try:

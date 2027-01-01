@@ -891,11 +891,66 @@ def case_styled_place(root, clock):
     r.ok("styled: the exact limit leg -> allow", ok, why)
 
 
+def case_review_match(root, clock):
+    """Which review calls ``record_review`` ties to a checked leg, for each shape of leg."""
+    unmatched = "no checked leg matches this review"
+
+    def table(leg, label, good, cases):
+        for name, change, want in (("the leg itself", {}, True), *cases):
+            cap = copy.deepcopy(fx("rh_review_buy"))
+            cap["tool_input"] = {k: v for k, v in {**good, **change}.items() if v is not None}
+            _ok, why = broker_guard.record_review(cap, env=leg.env, now=clock.now)
+            r.eq(f"review_match: {label}: {name}", why != unmatched, want)
+
+    buy = Leg(root, clock, "buy", stop="checked")
+    good = {"symbol": "ANET", "side": "buy", "type": "market", "dollar_amount": "410.00"}
+    table(buy, "market buy", good, (
+        ("another symbol", {"symbol": "CEG"}, False), ("another side", {"side": "sell"}, False),
+        ("another type", {"type": "limit"}, False), ("no type", {"type": None}, False),
+        ("another amount", {"dollar_amount": "410.01"}, False),
+        ("under a half cent off", {"dollar_amount": "410.004"}, True),
+        ("no amount", {"dollar_amount": None}, False), ("an empty amount", {"dollar_amount": ""}, False),
+        ("shares too", {"quantity": "2"}, False), ("an empty quantity", {"quantity": ""}, True),
+        ("shares instead", {"dollar_amount": None, "quantity": "410"}, False),
+        ("a price on a market leg is not compared", {"limit_price": "1.00"}, True)))
+
+    # The sell and styled shapes: change the one leg's row, as the other cases do.
+    buy.set_leg(side="sell", quantity=1.603, dollar_amount=None)
+    good = {"symbol": "ANET", "side": "sell", "type": "market", "quantity": "1.603"}
+    table(buy, "market sell", good, (
+        ("another quantity", {"quantity": "1.604"}, False),
+        ("under the sixth place off", {"quantity": "1.6030001"}, True),
+        ("no quantity", {"quantity": None}, False), ("a dollar amount too", {"dollar_amount": "1.00"}, False),
+        ("an empty dollar amount", {"dollar_amount": ""}, True),
+        ("a price on a market leg is not compared", {"stop_price": "1.00"}, True)))
+
+    buy.set_leg(side="buy", type="limit", quantity=2.0, dollar_amount=297.0, limit_price=148.5)
+    good = {"symbol": "ANET", "side": "buy", "type": "limit", "quantity": "2", "limit_price": "148.50"}
+    table(buy, "limit buy", good, (
+        ("another quantity", {"quantity": "3"}, False), ("no quantity", {"quantity": None}, False),
+        ("dollars instead", {"quantity": None, "dollar_amount": "297.00"}, False),
+        ("a dollar amount too", {"dollar_amount": "297.00"}, False),
+        ("another limit", {"limit_price": "149.00"}, False), ("no limit", {"limit_price": None}, False),
+        ("a stop it does not have", {"stop_price": "140.00"}, False),
+        ("an empty stop", {"stop_price": ""}, True)))
+
+    buy.set_leg(side="sell", type="stop_limit", dollar_amount=None, stop_price=140.0, limit_price=139.0)
+    good = {"symbol": "ANET", "side": "sell", "type": "stop_limit", "quantity": "2", "stop_price": "140",
+            "limit_price": "139"}
+    table(buy, "stop-limit sell", good, (
+        ("another quantity", {"quantity": "1"}, False), ("another stop", {"stop_price": "141"}, False),
+        ("no stop", {"stop_price": None}, False), ("no limit", {"limit_price": None}, False)))
+
+    r.eq("review_match: outside an execute job nothing is recorded",
+         broker_guard.record_review({"tool_input": good}, env={}, now=clock.now), (0, "not an execute job"))
+
+
 def main() -> int:
     for case in (case_reads, case_place_ok, case_place_failed_write, case_place_gate, case_place_gate_approved,
                  case_place_gate_job_done, case_place_gate_close, case_place_gate_review, case_review_crash,
                  case_tool_search, case_settings, case_place_row, case_place_body, case_write, case_bash,
-                 case_fail_closed, case_query_actions, case_cancel_card, case_styled_place):
+                 case_fail_closed, case_query_actions, case_cancel_card, case_styled_place,
+                 case_review_match):
         with_root(case)
     return r.done()
 
