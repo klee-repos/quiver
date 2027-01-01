@@ -106,25 +106,6 @@ def annualized_sortino(returns: Sequence[float], *, periods_per_year: float = 25
     return (m / dd) * math.sqrt(periods_per_year)
 
 
-def downside_deviation(returns: Sequence[float], *, periods_per_year: float = 252.0,
-                       rf: float = 0.0) -> Optional[float]:
-    """Annualized downside deviation = sqrt(mean(min(excess,0)^2)) * sqrt(ppy).
-
-    The denominator of Sortino. Only DOWNSIDE moves count (upside vol is not risk).
-    None when there is no history or no downside move. Pure; reads no limit/broker.
-    """
-    if not returns:
-        return None
-    excess = [r - rf for r in returns]
-    downside = [e for e in excess if e < 0]
-    if not downside:
-        return None
-    dd = math.sqrt(sum(e * e for e in downside) / len(downside))
-    if dd <= 0:
-        return None
-    return dd * math.sqrt(periods_per_year)
-
-
 def cagr(prices: Sequence[float], *, periods_per_year: float = 252.0) -> Optional[float]:
     """Compound annual growth rate over the full series. None when <2 prices."""
     p = [float(x) for x in prices if x and x == x]
@@ -407,7 +388,7 @@ def trend_regime(adx: Optional[float], ma: MAStats, mom_12_1: Optional[float] = 
     return "RANGE"
 
 
-# --- the bundle (one compute, reused by the renderer) -----------------------
+# --- the bundle (one compute) -----------------------------------------------
 
 
 @dataclass
@@ -474,75 +455,3 @@ def trend_metrics(prices: Sequence[float], *, high: Optional[Sequence[float]] = 
                                   plus_di=adx.plus_di, minus_di=adx.minus_di),
         ma=ma,
     )
-
-
-def _pct(x: Optional[float]) -> str:
-    return f"{x * 100:+.1f}%" if x is not None else "n/a"
-
-
-def _pctu(x: Optional[float]) -> str:
-    return f"{x * 100:.1f}%" if x is not None else "n/a"
-
-
-def _ratio(x: Optional[float]) -> str:
-    return f"{x:.2f}" if x is not None else "n/a"
-
-
-def _di_pressure_note(b: TrendBundle) -> str:
-    """One-line DI read for the renderer: DI- > DI+ inside an UPTREND is a near-term
-    pullback, not a reversal. Pure; never raises."""
-    pd, md = b.plus_di, b.minus_di
-    if pd is None or md is None:
-        return "DI n/a"
-    if md > pd:
-        if b.trend_regime == "UPTREND":
-            return ("DI- above DI+ inside an UPTREND is a near-term pullback/consolidation, "
-                    "NOT a reversal — the long-horizon 200d structure still governs")
-        if b.trend_regime == "DOWNTREND":
-            return "DI- above DI+ confirms the active down-leg"
-        return "DI- above DI+ = near-term downward pressure"
-    return "DI+ >= DI- = upward pressure intact"
-
-
-def render_trend_report(b: TrendBundle) -> str:
-    """Render the bundle as markdown. Uses ``###`` subheadings + bullets only, never
-    ``##`` (a unit test enforces it)."""
-    ma = b.ma
-    # Coverage label from the ACTUAL row count, never a fixed "~3y": a new listing has far
-    # less history.
-    _yrs = b.n_rows / 252.0
-    if _yrs >= 1.0:
-        _cov = f"~{_yrs:.1f}y"
-    elif b.n_rows >= 21:
-        _cov = f"~{b.n_rows / 21.0:.0f}mo"
-    else:
-        _cov = f"{b.n_rows} rows"
-    _di_note = _di_pressure_note(b)
-    lines = [
-        f"Long-horizon trend guideposts (N={b.n_rows} rows; yfinance close, {_cov}).",
-        f"**Trend regime**: {b.trend_regime}  (the durable trend read from long-horizon STRUCTURE "
-        f"— 200d position + slope, golden/death cross, 12-1 momentum — this is the PRIMARY read; "
-        f"ADX magnitude is strength, not existence)",
-        "",
-        "### Returns (multi-horizon)",
-        f"- 6m: {_pct(b.ret_6m)} | 1y: {_pct(b.ret_1y)} | 2y: {_pct(b.ret_2y)} | 3y: {_pct(b.ret_3y)}",
-        f"- 12-1 momentum (trend factor): {_pct(b.mom_12_1)}",
-        "",
-        "### Risk-adjusted return (annualized)",
-        f"- Sharpe: {_ratio(b.sharpe)} | Sortino: {_ratio(b.sortino)} | Calmar: {_ratio(b.calmar)} | CAGR: {_pct(b.cagr_)}",
-        "",
-        "### Drawdown (depth + duration)",
-        f"- current DD: {_pctu(b.dd_current)} | max DD: {_pctu(b.dd_max)} | max duration underwater: {b.dd_max_duration_days if b.dd_max_duration_days is not None else 'n/a'} days",
-        "",
-        "### Trend strength (ADX 14, Wilder)",
-        f"- ADX: {_ratio(b.adx)} | DI+: {_ratio(b.plus_di)} | DI-: {_ratio(b.minus_di)}",
-        f"  (ADX measures trend STRENGTH/steepness, NOT existence — a smooth multi-quarter "
-        f"grind-up runs a MODERATE ADX ~15-25, so a moderate ADX is not 'no trend'. {_di_note})",
-        "",
-        "### MA structure",
-        f"- 50d SMA: {_ratio(ma.sma50)} | 200d SMA: {_ratio(ma.sma200)}",
-        f"- 50d SMA 20-row slope: {_pct(ma.sma50_slope_20d)} | 200d SMA 60-row slope: {_pct(ma.sma200_slope_60d)}",
-        f"- vs 200d SMA: {_pct(ma.above_200d_pct)} | cross: {'golden' if ma.golden_cross else ('death' if ma.golden_cross is False else 'n/a')}",
-        f"- % off 52w high: {_pctu(ma.pct_off_52w_high)}",
-    ]
-    return "\n".join(lines)

@@ -1465,13 +1465,6 @@ check("sig: band=0 == classic trim-to-target (byte-identical)",
 # A buy with no band fills to the exact target.
 check("sig: buy fills to exact target (buy->target, no band)", sizing.room_under_target(45.0, 30.0), 15.0)
 
-# downside_deviation (lib/trend): the downside volatility of a return series
-import lib.trend as _trend  # noqa: E402
-check("ptj: downside_deviation None on no downside", _trend.downside_deviation([0.01, 0.02, 0.03]), None)
-check("ptj: downside_deviation None on empty", _trend.downside_deviation([]), None)
-check_true("ptj: downside_deviation positive when downside present",
-           (_trend.downside_deviation([-0.02, 0.01, -0.03]) or 0) > 0)
-
 # plan_adherence (pure) + ledger adherence round-trip
 from lib import memory as _mem  # noqa: E402
 check("ptj: adherence target_hit", _mem.plan_adherence({"stop_loss": 90, "target_price": 130}, 135), "target_hit")
@@ -1790,8 +1783,6 @@ check("trend: calmar None on no-DD", _tr.calmar(_line(300, slope=0.05, base=100.
 check("trend: 12-1 None on short", _tr.momentum_12_1(_line(100, slope=0.1)), None)
 check_true("trend: 12-1 computable on 280", _tr.momentum_12_1(_line(280, slope=0.05)) is not None)
 
-_md_tr = _tr.render_trend_report(_up)
-check_true("trend: render has no ## subheadings", not any(l.startswith("## ") for l in _md_tr.splitlines()))
 check("trend: None ADX -> RANGE", _tr.trend_regime(None, _tr.MAStats(None, None, None, None, None, None, None)), "RANGE")
 
 
@@ -1843,11 +1834,6 @@ check("dh: thin Sharpe None (min-N gate)", _thin_b.sharpe, None)
 check("dh: thin Calmar None (min-N gate)", _thin_b.calmar, None)
 check_true("dh: mature Sharpe present (300 rows)", _up.sharpe is not None)
 check_true("dh: mature ret_1y present (300 rows)", _up.ret_1y is not None)
-# The coverage label is derived from N, never a hard-coded ~3y on short history.
-_thin_hdr = _tr.render_trend_report(_thin_b).splitlines()[0]
-check_true("dh: thin coverage not ~3y", "~3y" not in _thin_hdr)
-check_true("dh: thin coverage shows mo/rows", ("mo)" in _thin_hdr) or ("rows)" in _thin_hdr))
-check_true("dh: mature coverage shows ~Ny", "y)" in _tr.render_trend_report(_up).splitlines()[0])
 
 
 # === load_ohlcv data integrity ====================================================
