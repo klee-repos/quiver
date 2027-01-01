@@ -22,6 +22,9 @@ from lib import runlock  # noqa: E402
 from lib.desk import brokerq, execution, findings, proposals, sections, store  # noqa: E402
 from lib.ledger import Ledger  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "deploy" / "runner"))
+import runner_common as rc  # noqa: E402
+
 r = Results("desk-store")
 T0 = "2026-08-05T14:00:00Z"
 
@@ -789,8 +792,27 @@ def case_redact():
         clock.unpin()
 
 
+def case_trigger_file():
+    """Both trigger writers create ``state/triggers/<name>``: the store stamps it with its clock,
+    the runners' one with the time they pass."""
+    clock = FakeClock(T0).pin_market()
+    try:
+        with temp_root() as root:
+            d = root.path / "state" / "triggers"
+            for name in ("worker", "broker"):
+                store.touch_trigger(root.path, name)
+                r.eq(f"trigger store {name}", (d / name).read_bytes(), (T0 + "\n").encode())
+                rc.touch_trigger(root.path, name, "2026-08-05T15:30:00Z")
+                r.eq(f"trigger runner {name} replaces it", (d / name).read_bytes(), b"2026-08-05T15:30:00Z\n")
+            r.eq("trigger no temp file stays", sorted(x.name for x in d.iterdir()), ["broker", "worker"])
+            r.raises("trigger store refuses another name", lambda: store.touch_trigger(root.path, "x"), ValueError)
+    finally:
+        clock.unpin()
+
+
 CASES = [case_schema_all, case_schema_rerun, case_fts_triggers, case_fts_sync, case_checks, case_dedup,
-         case_migrate, case_named_locks, case_search, case_shared_reads, case_redact]
+         case_migrate, case_named_locks, case_search, case_shared_reads, case_redact,
+         case_trigger_file]
 
 if __name__ == "__main__":
     for case in CASES:
