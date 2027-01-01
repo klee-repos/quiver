@@ -19,7 +19,7 @@ from desk_fakes import REPO, Results, fx, temp_root  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
-from lib.desk import etf, store  # noqa: E402
+from lib.desk import etf, events, store  # noqa: E402
 
 r = Results("desk-etf")
 NOW = "2026-10-28T14:00:00Z"
@@ -220,7 +220,7 @@ def case_five_pct():
             store.upsert_company(c, ticker="NVDA", kind="company", status="holding", now=NOW,
                                  status_reason="owner holds it")
             store.upsert_company(c, ticker="AMD", kind="company", status="candidate", now=NOW)
-            lt = etf.lookthrough_companies(c, "SOXX")
+            lt = events.lookthrough_union(c, "SOXX")
             got = [(x["ticker"], round(x["weight_pct"], 2)) for x in lt]
             lrcx = c.execute("SELECT holding_ticker, weight_pct FROM etf_holdings "
                              "WHERE holding_name='Lam Research Corp.'").fetchone()
@@ -276,17 +276,17 @@ def case_cef():
             load_map(c)
             rows = etf.map_tickers(c, parsed["holdings"])
             etf.store_holdings(c, "BOT", parsed["as_of"], "nport", rows)
-            no_kind = etf.lookthrough_companies(c, "BOT")
+            no_kind = events.lookthrough_union(c, "BOT")
             store.upsert_company(c, ticker="BOT", kind="cef", status="holding", now=NOW)
-            lt = etf.lookthrough_companies(c, "BOT")
+            lt = events.lookthrough_union(c, "BOT")
             big = c.execute("SELECT COUNT(*) FROM etf_holdings WHERE fund='BOT' AND "
                             "weight_pct >= 5").fetchone()[0]
             # The kind gate alone: SOXX's mapped rows under the BOT name still give none.
             soxx = etf.parse_nport(fx("nport_soxx"))
             etf.store_holdings(c, "BOT", "2026-09-30", "nport", etf.map_tickers(c, soxx["holdings"]))
-            gate = etf.lookthrough_companies(c, "BOT")
+            gate = events.lookthrough_union(c, "BOT")
             etf.store_holdings(c, "SOXX", "2026-09-30", "nport", etf.map_tickers(c, soxx["holdings"]))
-            control = etf.lookthrough_companies(c, "SOXX")
+            control = events.lookthrough_union(c, "SOXX")
             n_comp = len(store.list_companies(c))
         r.ok("cef: BOT has holdings of 5% or more", big >= 4, big)
         r.ok("cef: no BOT holding maps to a ticker", all(x["holding_ticker"] is None for x in rows))
@@ -380,7 +380,7 @@ def case_top10():
             state = store.get_state(c, "expense_ratio:SOXX")
             got_er = etf.get_expense_ratio(c, "SOXX")
             store_soxx_nport(c)
-            lt = etf.lookthrough_companies(c, "SOXX")
+            latest = etf.latest_holdings(c, "SOXX")
             etf.refresh_top(c, "SOXX", now=NOW, top_fn=top_fn)
             n = c.execute("SELECT COUNT(*) FROM etf_holdings WHERE source='yfinance_top'").fetchone()[0]
     r.eq("top10: called with the fund", calls[:1], ["SOXX"])
@@ -397,7 +397,8 @@ def case_top10():
          st.get("as_of") == "2026-10-28", state)
     r.eq("top10: get_expense_ratio reads it", got_er, st)
     r.eq("top10: the newer as_of wins (yfinance over N-PORT)",
-         [(x["ticker"], round(x["weight_pct"], 2), x["source"]) for x in lt],
+         [(x["holding_ticker"], round(x["weight_pct"], 2), x["source"]) for x in latest["rows"]
+          if x["weight_pct"] >= events.LOOKTHROUGH_PCT],
          [("INTC", 9.59, "yfinance_top"), ("AMD", 9.28, "yfinance_top"),
           ("MU", 7.93, "yfinance_top"), ("NVDA", 7.39, "yfinance_top"),
           ("AVGO", 6.77, "yfinance_top")])
