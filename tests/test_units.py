@@ -1996,6 +1996,17 @@ finally:
     _fsh.rmtree(_fcache, ignore_errors=True)
 check("fetch: cache dir restored", _dfcfg.get_config()["data_cache_dir"], _forig_cache)
 
+# --- dataflow config: the defaults, a partial update, and copies in and out ---
+check("dfcfg: defaults", _dfcfg.get_config(), {"data_cache_dir": "state/cache", "news_article_limit": 20})
+_dfcfg.get_config()["news_article_limit"] = 1
+check("dfcfg: get_config returns a copy", _dfcfg.get_config()["news_article_limit"], 20)
+_dfin = {"news_article_limit": 5}
+_dfcfg.set_config(_dfin)
+_dfin["news_article_limit"] = 6
+check("dfcfg: set_config keeps the keys it is not given, and copies its input",
+      _dfcfg.get_config(), {"data_cache_dir": "state/cache", "news_article_limit": 5})
+_dfcfg.set_config({"news_article_limit": 20})
+
 
 # --- the flat (yf.Search) shape carries providerPublishTime, a Unix epoch int.
 import lib.dataflows.yfinance_news as _ynm  # noqa: E402
