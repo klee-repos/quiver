@@ -24,11 +24,8 @@ from lib import market
 from lib.desk import edgar, store
 
 NPORT_FORM = "NPORT-P"
-LOOKTHROUGH_PCT = 5.0
 LOW_COVERAGE_PCT = 50.0
 SOURCES = ("yfinance_top", "nport")
-# A fund of these kinds holds no public companies to look through.
-NO_LOOKTHROUGH_KINDS = ("cef", "crypto_etf", "cash")
 # Only common equity maps to a company ticker. A preferred stake, a derivative, or a cash
 # vehicle (``STIV``) stays in etf_holdings with no ticker.
 MAPPED_ASSET_CATS = ("EC",)
@@ -455,33 +452,6 @@ def get_expense_ratio(conn, fund: str) -> Optional[dict]:
 
 
 # --- look-through ------------------------------------------------------------------
-
-def lookthrough_companies(conn, fund: str, *, threshold_pct: float = LOOKTHROUGH_PCT) -> list:
-    """The look-through companies of a fund: each holding of the latest set at or above
-    ``threshold_pct`` with a ticker and a CIK, largest first. A fund of kind ``cef`` or
-    ``crypto_etf`` returns []. Returns ``[{ticker, cik, weight_pct, name}]``."""
-    fund = str(fund).upper()
-    company = store.get_company(conn, fund)
-    if company and company.get("kind") in NO_LOOKTHROUGH_KINDS:
-        return []
-    latest = latest_holdings(conn, fund)
-    if not latest:
-        return []
-    out, seen = [], set()
-    for r in latest["rows"]:
-        ticker = r["holding_ticker"]
-        if not ticker or ticker == fund or ticker in seen or float(r["weight_pct"]) < threshold_pct:
-            continue
-        cik = _cik_for(conn, ticker)
-        if not cik:
-            continue
-        seen.add(ticker)
-        out.append({"ticker": ticker, "cik": cik, "weight_pct": float(r["weight_pct"]),
-                    "name": r["holding_name"], "source": latest["source"],
-                    "as_of": latest["as_of"]})
-    out.sort(key=lambda x: (-x["weight_pct"], x["ticker"]))
-    return out
-
 
 def lookthrough_reason(fund: str, weight_pct: float) -> str:
     """``look-through: SOXX 8.5%`` (one decimal)."""
