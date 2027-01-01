@@ -1,7 +1,7 @@
 """ETF holdings and look-through.
 
 Fixtures: ``nport_soxx``, ``feed_soxx``, ``nport_bot``, ``tick_co``, ``yf_top``. No network.
-The EDGAR client is a duck-typed fake with ``get_text``. ``etf.load_ticker_map_rows`` fills
+The EDGAR client is a duck-typed fake with ``get_text``. ``edgar.refresh_ticker_maps`` fills
 ``sec_ticker_map`` from ``tick_co``. Every desk row comes from a module function.
 """
 
@@ -19,7 +19,7 @@ from desk_fakes import REPO, Results, fx, temp_root  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
-from lib.desk import etf, events, store  # noqa: E402
+from lib.desk import edgar, etf, events, store  # noqa: E402
 
 r = Results("desk-etf")
 NOW = "2026-10-28T14:00:00Z"
@@ -63,8 +63,16 @@ def soxx_doc_url() -> str:
     return f"https://www.sec.gov/Archives/edgar/data/1100663/{SOXX_ACC.replace('-', '')}/primary_doc.xml"
 
 
-def load_map(c) -> int:
-    return etf.load_ticker_map_rows(c, fx("tick_co"), NOW)
+class TickerFiles:
+    """The two SEC ticker files: ``tick_co``, and a fund file with no rows."""
+
+    def get_conditional(self, url, headers):
+        data = fx("tick_co") if url.endswith("company_tickers.json") else {"fields": [], "data": []}
+        return 200, {}, json.dumps(data)
+
+
+def load_map(c):
+    edgar.refresh_ticker_maps(c, TickerFiles(), NOW)
 
 
 def store_soxx_nport(c) -> dict:
