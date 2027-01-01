@@ -501,6 +501,20 @@ def sha256_hex(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def redact(obj, secret: str):
+    """``obj`` with every string that holds ``secret`` replaced. No tool returns a secret,
+    and ``ledger_query`` can read every column."""
+    if not secret:
+        return obj
+    if isinstance(obj, dict):
+        return {k: redact(v, secret) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [redact(v, secret) for v in obj]
+    if isinstance(obj, str) and secret in obj:
+        return obj.replace(secret, "[account]")
+    return obj
+
+
 def loads(value, default=None):
     if value in (None, ""):
         return default

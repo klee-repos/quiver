@@ -207,21 +207,9 @@ def commit(conn, job_id: int, file_obj: dict, *, secret: str = "", now: str) -> 
     tool = payload.get("tool")
     if not isinstance(file_obj, dict) or tool not in file_obj:
         raise QueryError(f"the file must be {{\"{tool}\": <result>}}")
-    raw = _redact(file_obj[tool], secret)
+    raw = store.redact(file_obj[tool], secret)
     text = json.dumps(raw, default=str)
     cut = len(text) > RESULT_MAX_CHARS
     result = {"tool": tool, "data": raw if not cut else text[:RESULT_MAX_CHARS], "cut": cut}
     conn.execute("UPDATE broker_jobs SET result_json=? WHERE id=?", (json.dumps(result, default=str), int(job_id)))
     return {"ok": True, "job": int(job_id), "tool": tool, "chars": len(text), "cut": cut, "at": now}
-
-
-def _redact(obj, secret: str):
-    if not secret:
-        return obj
-    if isinstance(obj, dict):
-        return {k: _redact(v, secret) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_redact(v, secret) for v in obj]
-    if isinstance(obj, str) and secret in obj:
-        return obj.replace(secret, "[account]")
-    return obj

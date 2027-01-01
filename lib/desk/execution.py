@@ -270,23 +270,9 @@ def _phase_key(job_id) -> str:
     return f"exec_phase:{job_id}"
 
 
-def _redact(obj, secret: str):
-    """``obj`` with every string that holds ``secret`` replaced. No tool returns a secret,
-    and ``ledger_query`` can read every column."""
-    if not secret:
-        return obj
-    if isinstance(obj, dict):
-        return {k: _redact(v, secret) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_redact(v, secret) for v in obj]
-    if isinstance(obj, str) and secret in obj:
-        return obj.replace(secret, "[account]")
-    return obj
-
-
 def _store_snapshot(conn, *, now: str, portfolio_d: dict, positions: dict, qts: dict,
                     approval: str, raw: dict, account_number: str = "") -> int:
-    raw = _redact(raw, str(account_number or ""))
+    raw = store.redact(raw, str(account_number or ""))
     pos = {}
     for sym, p in positions.items():
         q = qts.get(sym)
