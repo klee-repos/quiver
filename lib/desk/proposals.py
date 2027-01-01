@@ -29,7 +29,6 @@ from lib import market, portfolio
 from lib import sizing
 from lib.config import Config
 from lib.desk import levels, quotes, settings as desk_settings, store
-from lib.ledger import active_goal_row, day_halted, target_rows
 
 FRACTIONS = (0.25, 0.5, 1.0)
 SNAPSHOT_MAX_AGE = timedelta(hours=26)
@@ -128,11 +127,16 @@ def resumed_equity_key(day: str) -> str:
 
 
 def active_goal(conn) -> Optional[dict]:
-    return active_goal_row(conn)
+    row = conn.execute("SELECT * FROM strategy_goal WHERE status='active' "
+                       "ORDER BY id DESC LIMIT 1").fetchone()
+    return dict(row) if row else None
 
 
 def book_rows(conn, goal_id: int, statuses=("active", "exiting")) -> list:
-    return target_rows(conn, goal_id, statuses)
+    marks = ",".join("?" for _ in statuses)
+    return [dict(r) for r in conn.execute(
+        f"SELECT * FROM target_portfolio WHERE goal_id=? AND status IN ({marks}) ORDER BY ticker",
+        (goal_id, *statuses)).fetchall()]
 
 
 def snapshot_view(row: dict) -> dict:
@@ -1501,13 +1505,18 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
                    buy_below=buy_below, trim_above=trim_above,
                    evidence=list(change.get("evidence") or []))
     elif kind == "resume_trading":
-        if not day_halted(conn, market.trading_day_et()):
+        if not _is_halted_conn(conn, market.trading_day_et()):
             raise ProposalError("trading is not halted today")
         # The card names the halt: a daily-loss halt and an audit halt set the same flag.
         row = conn.execute("SELECT halt_reason FROM day_baseline WHERE trade_date=?",
                            (market.trading_day_et(),)).fetchone()
         out["halt_reason"] = str(row[0] or "") if row else ""
     return out
+
+
+def _is_halted_conn(conn, day: str) -> bool:
+    row = conn.execute("SELECT halted FROM day_baseline WHERE trade_date=?", (day,)).fetchone()
+    return bool(row[0]) if row else False
 
 
 def follow_up_tickers(conn, cfg, change: dict) -> list:

@@ -980,6 +980,11 @@ def case_time_formats(root, clock):
         ok, why = leg.check_pure(ti)
         r.ok(f"time: reviewed_at {bad!r} -> deny", not ok and "older than the check" in why, why)
         leg.set_leg(reviewed_at=reviewed)
+    # the gate reads a time exactly as stored: one with space around it is not a time
+    expires(exp + " ")
+    ok, why = leg.check_pure(ti)
+    r.ok("time: a padded expires_at -> deny", not ok and "expired" in why, why)
+    expires(exp)
     ok, why = leg.evaluate()
     r.ok("time: control -> allow", ok, why)
     r.eq("time: submitted_at is a Z time", leg.row()["submitted_at"], store.iso(clock.now))

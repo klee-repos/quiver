@@ -856,6 +856,9 @@ def case_cik():
             for raw in ("1596532", "0001596532", 1596532):
                 r.eq(f"cik fiscal quarter finds {raw!r}",
                      transcripts.fiscal_quarter(conn, cik=raw, report_date="2026-08-04"), "2026Q2")
+            for raw in ("999", "n/a"):  # the caller then takes the calendar quarter
+                r.eq(f"cik fiscal quarter of {raw!r} finds nothing",
+                     transcripts.fiscal_quarter(conn, cik=raw, report_date="2026-08-04"), None)
 
 
 CASES = [case_schema_all, case_schema_rerun, case_fts_triggers, case_fts_sync, case_checks, case_dedup,
