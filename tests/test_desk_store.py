@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_fakes import FakeClock, Results, fx, fx_bytes, temp_root  # noqa: E402
 
 from lib import runlock  # noqa: E402
-from lib.desk import findings, sections, store  # noqa: E402
+from lib.desk import findings, proposals, sections, store  # noqa: E402
 from lib.ledger import Ledger  # noqa: E402
 
 r = Results("desk-store")
@@ -705,8 +705,64 @@ def case_search():
         clock.unpin()
 
 
+def case_shared_reads():
+    """The active goal, its book, the halt flag and the newest snapshot: the Ledger, the store and
+    the proposals reads give the same rows."""
+    clock = FakeClock(T0).pin_market()
+    try:
+        with temp_root() as root:
+            led, cfg = root.led(), root.cfg()
+            day = "2026-08-05"
+            with led.connect() as conn:
+                r.eq("shared no goal", (proposals.active_goal(conn), led.get_active_goal()), (None, None))
+                r.eq("shared no snapshot", (store.latest_snapshot(conn), proposals.latest_snapshot(conn)),
+                     (None, None))
+                r.raises("shared no baseline row is not halted",
+                         lambda: proposals.validate_change(conn, cfg, {"kind": "resume_trading"}),
+                         proposals.ProposalError)
+            r.eq("shared no baseline row, ledger", led.is_halted(day), False)
+
+            with led.connect() as conn:
+                for gid, status in ((1, "active"), (2, "active"), (3, "retired")):
+                    conn.execute("INSERT INTO strategy_goal (id, created_at, status, target_return_pct, "
+                                 "horizon_months, start_date) VALUES (?,?,?,?,?,?)", (gid, T0, status, 10, 12, day))
+                for t, status in (("CCC", "removed"), ("BBB", "exiting"), ("AAA", "active")):
+                    conn.execute("INSERT INTO target_portfolio (goal_id, ticker, target_weight, status, "
+                                 "updated_at) VALUES (2,?,10,?,?)", (t, status, T0))
+            with led.connect() as conn:
+                r.eq("shared the newest active goal",
+                     (proposals.active_goal(conn)["id"], led.get_active_goal()["id"]), (2, 2))
+                names = lambda rows: [x["ticker"] for x in rows]  # noqa: E731
+                r.eq("shared book_rows default", names(proposals.book_rows(conn, 2)), ["AAA", "BBB"])
+                r.eq("shared ledger book default", names(led.active_target_portfolio(2)), ["AAA"])
+                every = ("active", "exiting", "removed")
+                r.eq("shared book rows of both", proposals.book_rows(conn, 2, every),
+                     led.active_target_portfolio(2, every, conn=conn))
+                r.eq("shared book sorted", names(proposals.book_rows(conn, 2, every)), ["AAA", "BBB", "CCC"])
+
+                conn.execute("INSERT INTO day_baseline (trade_date, baseline_equity, captured_at, halted, "
+                             "halt_reason) VALUES (?, 1000, ?, 0, NULL)", (day, T0))
+                r.raises("shared halted=0 is not halted",
+                         lambda: proposals.validate_change(conn, cfg, {"kind": "resume_trading"}),
+                         proposals.ProposalError)
+                r.eq("shared halted=0, ledger", led.is_halted(day, conn=conn), False)
+                conn.execute("UPDATE day_baseline SET halted=1, halt_reason='loss' WHERE trade_date=?", (day,))
+                r.eq("shared halted=1 can resume",
+                     proposals.validate_change(conn, cfg, {"kind": "resume_trading"})["halt_reason"], "loss")
+                r.eq("shared halted=1, ledger", led.is_halted(day, conn=conn), True)
+
+                for equity in (1000, 2000):
+                    conn.execute("INSERT INTO broker_snapshots (captured_at, equity, buying_power, cash, "
+                                 "positions_json, quotes_json, raw_json) VALUES (?,?,5,6,'{}','{}','{}')", (T0, equity))
+                row, view = store.latest_snapshot(conn), proposals.latest_snapshot(conn)
+                r.eq("shared the newest snapshot", (row["equity"], view["equity"], row["id"] == view["id"]),
+                     (2000, 2000.0, True))
+    finally:
+        clock.unpin()
+
+
 CASES = [case_schema_all, case_schema_rerun, case_fts_triggers, case_fts_sync, case_checks, case_dedup,
-         case_migrate, case_named_locks, case_search]
+         case_migrate, case_named_locks, case_search, case_shared_reads]
 
 if __name__ == "__main__":
     for case in CASES:
