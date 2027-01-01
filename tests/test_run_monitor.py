@@ -453,6 +453,28 @@ def case_snapshot(r: Results):
 
     with_root(et("2026-10-28 09:00"), job_before_close)
 
+    def snapshot_after_close(h: Harness):
+        # Queued before the close but taken after it: that snapshot serves, so no second broker run.
+        with h.led.connect() as c:
+            store.enqueue_snapshot_job(c, requested_by="desk", now=store.iso(et("2026-10-28 15:55")))
+            c.execute("UPDATE broker_jobs SET status='done'")
+        snapshot(h.root, at=store.iso(et("2026-10-28 16:01")))
+        h.run(et("2026-10-28 16:40"), snap_on_wait=False)
+        r.eq("snapshot: a post-close snapshot from an earlier job -> no new job", len(_snap_jobs(h)), 1)
+
+    with_root(et("2026-10-28 09:00"), snapshot_after_close)
+
+    def job_after_close(h: Harness):
+        with h.led.connect() as c:
+            store.enqueue_snapshot_job(c, requested_by="desk", now=store.iso(et("2026-10-28 15:59")))
+            c.execute("UPDATE broker_jobs SET status='done'")
+        h.run(et("2026-10-28 16:20"), snap_on_wait=False)
+        r.eq("snapshot: a job one minute before the close does not count", len(_snap_jobs(h)), 2)
+        h.run(et("2026-10-28 16:40"), snap_on_wait=False)
+        r.eq("snapshot: a job from after the close counts before its snapshot lands", len(_snap_jobs(h)), 2)
+
+    with_root(et("2026-10-28 09:00"), job_after_close)
+
     def closed_levels(h: Harness):
         with h.led.connect() as c:
             levels.upsert_level(c, "ANET", "buy_below", 200.0, store.now_iso())
