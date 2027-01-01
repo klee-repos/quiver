@@ -500,10 +500,7 @@ class Ledger:
 
     def is_halted(self, trade_date: str, conn=None) -> bool:
         with self._use(conn) as c:
-            row = c.execute(
-                "SELECT halted FROM day_baseline WHERE trade_date=?", (trade_date,)
-            ).fetchone()
-            return bool(row["halted"]) if row else False
+            return day_halted(c, trade_date)
 
     def get_baseline(self, trade_date: str) -> Optional[Baseline]:
         """Read-only baseline lookup (None if the day was never opened).
@@ -809,10 +806,7 @@ class Ledger:
 
     def get_active_goal(self) -> Optional[dict]:
         with self._conn() as c:
-            row = c.execute(
-                "SELECT * FROM strategy_goal WHERE status='active' ORDER BY id DESC LIMIT 1"
-            ).fetchone()
-            return dict(row) if row else None
+            return active_goal_row(c)
 
     def upsert_target_holding(self, *, goal_id: int, sleeve, ticker, target_weight, band,
                               status, book, quotable, proxy_ticker, updated_at,
@@ -842,13 +836,8 @@ class Ledger:
             )
 
     def active_target_portfolio(self, goal_id: int, statuses=("active",), conn=None) -> list:
-        placeholders = ",".join("?" for _ in statuses)
         with self._use(conn) as c:
-            return [dict(r) for r in c.execute(
-                f"SELECT * FROM target_portfolio WHERE goal_id=? AND status IN ({placeholders}) "
-                "ORDER BY ticker ASC",
-                (goal_id, *statuses),
-            ).fetchall()]
+            return target_rows(c, goal_id, statuses)
 
     def record_goal_snapshot(self, *, goal_id: int, trade_date, captured_at, portfolio_value,
                              glidepath_target_value, cumulative_return_pct, ahead_behind_pct,
@@ -1007,6 +996,26 @@ class Ledger:
         with self._conn() as c:
             row = c.execute("SELECT * FROM run_locks WHERE name=?", (name,)).fetchone()
             return dict(row) if row else None
+
+
+# --- reads on a caller's connection (the Ledger methods and lib/desk/proposals.py) ----
+
+def day_halted(conn, trade_date: str) -> bool:
+    row = conn.execute("SELECT halted FROM day_baseline WHERE trade_date=?", (trade_date,)).fetchone()
+    return bool(row[0]) if row else False
+
+
+def active_goal_row(conn) -> Optional[dict]:
+    row = conn.execute("SELECT * FROM strategy_goal WHERE status='active' "
+                       "ORDER BY id DESC LIMIT 1").fetchone()
+    return dict(row) if row else None
+
+
+def target_rows(conn, goal_id: int, statuses) -> list:
+    marks = ",".join("?" for _ in statuses)
+    return [dict(r) for r in conn.execute(
+        f"SELECT * FROM target_portfolio WHERE goal_id=? AND status IN ({marks}) ORDER BY ticker",
+        (goal_id, *statuses)).fetchall()]
 
 
 def _aware(value: str) -> datetime:
