@@ -620,10 +620,27 @@ def case_broker_watch_confirm():
                     b = run_broker.Broker(led=led, cfg=w.root.cfg(), box=box)
                     b.mark(jobs[0]["id"], "running")
                     b.mark(jobs[0]["id"], "done")
+                    # other work still queued is not this decision's job: a monitor snapshot, and
+                    # another card's trade and cancel
+                    with led.transaction() as conn:
+                        store.enqueue_snapshot_job(conn, requested_by="monitor", now=store.now_iso())
+                        conn.execute("INSERT INTO broker_jobs (kind, proposal_id, status, requested_by, created_at) "
+                                     "VALUES ('execute', ?, 'queued', 'tap', ?)", (pid + 100, store.now_iso()))
+                        conn.execute("INSERT INTO broker_jobs (kind, status, requested_by, created_at, payload_json) "
+                                     "VALUES ('query', 'queued', 'approval', ?, ?)",
+                                     (store.now_iso(), json.dumps({"proposal_id": pid + 100})))
                 w.fc.advance(chat_bridge.BROKER_WATCH_S + 1)
                 tools.on_poll()
-                r.eq(f"{what}: the note", texts(w).count(f"The broker has not started #{pid} yet."),
-                     0 if started else 1)
+                note = f"The broker has not started #{pid} yet."
+                r.eq(f"{what}: the note", texts(w).count(note), 0 if started else 1)
+                if kind == "snapshot" and not started:
+                    # another snapshot built the trade: the follow-up's own job no longer matters
+                    with led.transaction() as conn:
+                        conn.execute("UPDATE proposals SET result_json='{}' WHERE id=?", (pid,))
+                    tools.broker_watch(pid)
+                    w.fc.advance(chat_bridge.BROKER_WATCH_S + 1)
+                    tools.on_poll()
+                    r.eq("watch follow_up, trade already built: no second note", texts(w).count(note), 1)
 
 
 # --- taps -----------------------------------------------------------------------------
