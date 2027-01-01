@@ -693,9 +693,26 @@ def case_nport_not_xml():
             clock.unpin()
 
 
+def case_nport_other_error():
+    """Only a reply that is not XML is caught: any other failure of the refresh still ends the sweep."""
+    def broken(*a, **k):
+        raise RuntimeError("a fault in the refresh")
+
+    clock, real = FakeClock(NOW).pin_market(), etf.refresh_nport
+    try:
+        with temp_root() as root:
+            seed_desk(root, book=SOXX_BOOK, opener=Routes(extra=soxx_routes()))
+            etf.refresh_nport = broken
+            r.raises("nport: another failure is not swallowed",
+                     lambda: run_sweep(root, root.led(), extra=soxx_routes()), RuntimeError)
+    finally:
+        etf.refresh_nport = real
+        clock.unpin()
+
+
 CASES = [case_dedup, case_holding, case_lookthrough, case_others, case_queue, case_queue_news_group,
          case_companyfacts_down, case_corrupt_gzip,
-         case_nport_not_xml]
+         case_nport_not_xml, case_nport_other_error]
 
 if __name__ == "__main__":
     for case in CASES:
