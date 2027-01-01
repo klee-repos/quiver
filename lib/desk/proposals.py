@@ -46,6 +46,11 @@ PLAN_KINDS = ("add_company", "drop_company", "set_weights", "set_premise", "set_
 TAP_ONLY_KINDS = ("set_risk", "resume_trading", "cancel_order")
 # The keys of one sized owner order. Exactly one per order.
 ORDER_KEYS = ("buy_dollars", "sell_dollars", "sell_fraction", "target_weight", "sell_all", "buy_shares", "sell_shares")
+# What each size of an order is, for the refusal of one that is not. ``sell_all`` is a switch.
+ORDER_SIZES = {"buy_dollars": "a dollar amount above 0", "sell_dollars": "a dollar amount above 0",
+               "buy_shares": "a number of shares above 0", "sell_shares": "a number of shares above 0",
+               "sell_fraction": "the share of the holding to sell, above 0 and at most 1",
+               "target_weight": "a percent of the account, 0 or more"}
 # The order types the owner may ask for. A type other than market trades whole shares only:
 # Robinhood places fractional shares only as a market order in regular hours.
 ORDER_TYPES = {"market": "market", "limit": "limit", "stop": "stop_market", "stop_market": "stop_market",
@@ -66,10 +71,10 @@ def _order_style(o: dict, t: str) -> dict:
         raise ProposalError(f"{t}: good_till is day or cancelled")
 
     def price(key):
-        v = _f(o.get(key))
-        if v is None:
+        if o.get(key) in (None, ""):
             return None
-        if v <= 0:
+        v = _number(o.get(key))
+        if v is None or v <= 0:
             raise ProposalError(f"{t}: {key} is a price above 0")
         return round(v, 2) if v >= 1 else round(v, 4)
 
@@ -107,6 +112,12 @@ def _f(v) -> Optional[float]:
     except (TypeError, ValueError):
         return None
     return x if x == x else None
+
+
+def _number(v) -> Optional[float]:
+    """A finite number someone gave, also as text. True and False are not numbers."""
+    x = None if isinstance(v, bool) else _f(v)
+    return x if x is not None and math.isfinite(x) else None
 
 
 def kill_active(cfg: Config) -> bool:
@@ -432,32 +443,26 @@ def _fund_names(fund_from, cash_ticker) -> list:
     return out
 
 
-def _styled_leg(t, key, o, style, row, price, src, held, v, w_now, dep, cap) -> dict:
+def _styled_leg(t, key, o, style, row, price, src, held, v, w_now, dep) -> dict:
     """One limit or stop order of the owner: whole shares, the owner's prices, day or GTC.
     A buy reserves shares x its most a share may cost. A sale sells whole shares only."""
     base_leg = {"ticker": t, "quote": price, "quote_source": src, "weight_now": w_now,
                 "target_weight": float(row["target_weight"] or 0.0), "band": row.get("band"), **style}
     reserve = _reserve_price(style, price)
     # A target weight at or under what is held is a sale; above it, a buy.
-    trims = key == "target_weight" and (_f(o["target_weight"]) or 0) * dep / 100.0 <= v
+    trims = key == "target_weight" and o[key] * dep / 100.0 <= v
     if key in ("buy_dollars", "buy_shares", "target_weight") and not trims:
         if row["status"] != "active":
             raise ProposalError(f"{t} is on its way out of the plan. Add it back with propose_change add_company first")
         if key == "buy_shares":
-            n = _f(o["buy_shares"])
+            n = o[key]
         elif key == "buy_dollars":
-            d = _f(o["buy_dollars"])
-            if d is None or d <= 0:
-                raise ProposalError(f"{t}: buy_dollars is a dollar amount above 0")
-            n = math.floor(d / reserve + 1e-9)
+            n = math.floor(o[key] / reserve + 1e-9)
         else:
-            w = _f(o["target_weight"])
-            if w is None or w < 0 or w > cap + 1e-9:
-                raise ProposalError(f"{t}: target_weight is 0 to the {cap:g}% limit per name")
-            n = math.floor((w / 100.0 * dep - v) / reserve + 1e-9)
-        if n is None or n < 1 or abs(n - round(n)) > 1e-9:
+            n = math.floor((o[key] / 100.0 * dep - v) / reserve + 1e-9)
+        if n < 1 or abs(n - round(n)) > 1e-9:
             raise ProposalError(f"{t}: a {style['type'].replace('_', ' ')} order buys whole shares; at "
-                                f"${reserve:,.2f} a share that size buys {math.floor(n or 0)}. Give buy_shares "
+                                f"${reserve:,.2f} a share that size buys {math.floor(n)}. Give buy_shares "
                                 "of 1 or more, or a market order")
         n = int(round(n))
         if style.get("limit_price") is not None and style["type"] == "limit" and style["limit_price"] > price * 1.1:
@@ -469,25 +474,17 @@ def _styled_leg(t, key, o, style, row, price, src, held, v, w_now, dep, cap) -> 
         raise ProposalError(f"{t}: nothing is held, so there is nothing to sell")
     whole = math.floor(held + 1e-9)
     if key == "sell_shares":
-        n = _f(o["sell_shares"])
-        if n is None or n <= 0 or abs(n - round(n)) > 1e-9:
+        if abs(o[key] - round(o[key])) > 1e-9:
             raise ProposalError(f"{t}: a {style['type'].replace('_', ' ')} order sells whole shares")
-        n = int(round(n))
+        n = int(round(o[key]))
     elif key == "sell_all":
         n = whole
     elif key == "sell_fraction":
-        frac = _f(o["sell_fraction"])
-        if frac is None or not 0 < frac <= 1:
-            raise ProposalError(f"{t}: sell_fraction is above 0 and at most 1")
-        n = math.floor(held * frac + 1e-9)
+        n = math.floor(held * o[key] + 1e-9)
     elif key == "sell_dollars":
-        d = _f(o["sell_dollars"])
-        if d is None or d <= 0:
-            raise ProposalError(f"{t}: sell_dollars is a dollar amount above 0")
-        n = math.floor(d / price + 1e-9)
+        n = math.floor(o[key] / price + 1e-9)
     else:
-        w = _f(o["target_weight"])
-        n = math.floor((v - (w or 0.0) / 100.0 * dep) / price + 1e-9)
+        n = math.floor((v - o[key] / 100.0 * dep) / price + 1e-9)
     if n > whole:
         raise ProposalError(f"{t}: {n} shares is more than the {whole} whole shares held ({held:g} in all)")
     if n < 1:
@@ -551,18 +548,22 @@ def _size_orders(rows: dict, base: dict, orders: list, fund_from, *, cash_ticker
         price, src = quote(t)
         held, v = held_of(t), value_of(t)
         key = given[0]
+        if key != "sell_all":
+            # Checked here for every order type: an unreadable size must never read as 0.
+            size = _number(o[key])
+            if size is None or size < 0 or (size == 0 and key != "target_weight") or \
+                    (key == "sell_fraction" and size > 1):
+                raise ProposalError(f"{t}: {key} is {ORDER_SIZES[key]}")
+            if key == "target_weight" and size > cap + 1e-9:
+                raise ProposalError(f"{t}: {size:g}% of the account is over the {cap:g}% limit per name")
+            o = {**o, key: size}
         if style["type"] != "market":
-            legs[t] = _styled_leg(t, key, o, style, rows[t], price, src, held, v, weight_now(t), dep, cap)
+            legs[t] = _styled_leg(t, key, o, style, rows[t], price, src, held, v, weight_now(t), dep)
             continue
         if key == "buy_shares":
-            n = _f(o["buy_shares"])
-            if n is None or n <= 0:
-                raise ProposalError(f"{t}: buy_shares is a number of shares above 0")
-            key, o = "buy_dollars", {**o, "buy_dollars": round(n * price, 2)}
+            key, o = "buy_dollars", {**o, "buy_dollars": round(o[key] * price, 2)}
         elif key == "sell_shares":
-            n = _f(o["sell_shares"])
-            if n is None or n <= 0:
-                raise ProposalError(f"{t}: sell_shares is a number of shares above 0")
+            n = o[key]
             if n > held + 1e-9:
                 raise ProposalError(f"{t}: {n:g} shares is more than the {held:g} held")
             if n >= held - 1e-9:
@@ -573,9 +574,7 @@ def _size_orders(rows: dict, base: dict, orders: list, fund_from, *, cash_ticker
         if key == "sell_all":
             side, dollars = "sell", v
         elif key == "sell_fraction":
-            frac = _f(o["sell_fraction"])
-            if frac is None or not 0 < frac <= 1:
-                raise ProposalError(f"{t}: sell_fraction is the share of the holding to sell, above 0 and at most 1")
+            frac = o[key]
             if held <= 0:
                 raise ProposalError(f"{t}: nothing is held, so there is nothing to sell")
             if frac >= 1:
@@ -588,20 +587,13 @@ def _size_orders(rows: dict, base: dict, orders: list, fund_from, *, cash_ticker
                 legs[t] = sell_leg(t, qty, price, src, False)
                 continue
         elif key == "target_weight":
-            w = _f(o["target_weight"])
-            if w is None or w < 0:
-                raise ProposalError(f"{t}: target_weight is a percent of the account, 0 or more")
-            if w > cap + 1e-9:
-                raise ProposalError(f"{t}: {w:g}% of the account is over the {cap:g}% limit per name")
+            w = o[key]
             dollars = w / 100.0 * dep - v
             side, dollars = ("buy" if dollars > 0 else "sell"), abs(dollars)
             if w == 0:
                 key = "sell_all"
         else:
-            d = _f(o[key])
-            if d is None or d <= 0:
-                raise ProposalError(f"{t}: {key} is a dollar amount above 0")
-            side, dollars = ("buy" if key == "buy_dollars" else "sell"), d
+            side, dollars = ("buy" if key == "buy_dollars" else "sell"), o[key]
         if side == "sell" and (key == "sell_all" or dollars >= v - 0.01):
             if held <= 0:
                 raise ProposalError(f"{t}: nothing is held, so there is nothing to sell")
@@ -885,7 +877,7 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
             raise ProposalError("that owner message is not part of this turn")
         if orders:
             fraction = 1.0          # the orders give the size
-        elif fraction is None or float(fraction) not in FRACTIONS:
+        elif _number(fraction) not in FRACTIONS:     # true is not 1.0
             raise ProposalError("fraction must be 0.25, 0.5 or 1.0 (or give orders with a dollar size)")
         fraction = float(fraction)
     fraction = float(fraction if fraction is not None else 1.0)
@@ -1346,9 +1338,15 @@ def _apply_weights(rows: list, changes: list) -> list:
         t = str(ch["ticker"]).upper()
         if t not in by:
             raise ProposalError(f"{t} is not in the book")
-        by[t]["target_weight"] = float(ch["target_weight"])
+        w = _number(ch.get("target_weight"))
+        if w is None:      # "nan" would pass every sum and limit check below
+            raise ProposalError(f"{t}: target_weight is a percent of the account, 0 or more")
+        by[t]["target_weight"] = w
         if ch.get("band") is not None:
-            by[t]["band"] = float(ch["band"])
+            band = _number(ch["band"])
+            if band is None or band < 0:
+                raise ProposalError(f"{t}: band is a number of points, 0 or more")
+            by[t]["band"] = band
     return list(by.values())
 
 
@@ -1405,8 +1403,8 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
             raise ProposalError(f"{t} is not loaded; run load_company first")
         if t in by and by[t]["status"] == "active":
             raise ProposalError(f"{t} is already in the book")
-        w = _f(change.get("target_weight"))
-        band = _f(change.get("band"))
+        w = _number(change.get("target_weight"))
+        band = _number(change.get("band"))
         if w is None or w <= 0:
             raise ProposalError("target_weight must be a positive number")
         if band is None or band < 0:
@@ -1415,7 +1413,7 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
         mode = entry.get("mode")
         if mode not in ("now", "at_or_below"):
             raise ProposalError("entry.mode must be now or at_or_below")
-        price = _f(entry.get("price"))
+        price = _number(entry.get("price"))
         if mode == "at_or_below" and (price is None or price <= 0):
             raise ProposalError("entry at_or_below needs a price")
         funding = list(change.get("funding") or [])
@@ -1440,7 +1438,7 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
         mode = ex.get("mode")
         if mode not in ("now", "at_or_above"):
             raise ProposalError("exit.mode must be now or at_or_above")
-        price = _f(ex.get("price"))
+        price = _number(ex.get("price"))
         if mode == "at_or_above" and (price is None or price <= 0):
             raise ProposalError("exit at_or_above needs a price")
         redistribute = list(change.get("redistribute") or [])
@@ -1476,7 +1474,7 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
         if len(text) < 200 or len(text) > 6000:
             raise ProposalError("the premise text must be 200 to 6,000 characters")
         g = change.get("goal") or {}
-        tr, hm = _f(g.get("target_return_pct")), _f(g.get("horizon_months"))
+        tr, hm = _number(g.get("target_return_pct")), _number(g.get("horizon_months"))
         if tr is None or hm is None or hm <= 0:
             raise ProposalError("goal needs target_return_pct and horizon_months")
         out.update(text=text, goal={"target_return_pct": tr, "horizon_months": int(hm),
@@ -1494,15 +1492,18 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
             fv = valuation.fair_values(conn, t, val, settings=sett, cik=comp.get("cik"))
         except valuation.ValuationError as e:
             raise ProposalError(str(e))
-        bb = _f(change.get("buy_below"))
-        ta = _f(change.get("trim_above"))
-        buy_below = bb if bb is not None else fv.get("buy_below")
-        trim_above = ta if ta is not None else fv.get("trim_above")
+        levels = {}
+        for k in ("buy_below", "trim_above"):
+            given = change.get(k)
+            price = _number(given)
+            if given not in (None, "") and (price is None or price <= 0):
+                raise ProposalError(f"{k} is a price above 0")
+            levels[k] = price if price is not None else fv.get(k)
         out.update(ticker=t, premise_link=str(change["premise_link"]), summary=str(change["summary"]),
                    drivers=list(change.get("drivers") or []), falsifiers=list(change.get("falsifiers") or []),
                    valuation=val, fair_value_low=fv.get("fair_value_low"),
                    fair_value_base=fv.get("fair_value_base"), fair_value_high=fv.get("fair_value_high"),
-                   buy_below=buy_below, trim_above=trim_above,
+                   buy_below=levels["buy_below"], trim_above=levels["trim_above"],
                    evidence=list(change.get("evidence") or []))
     elif kind == "resume_trading":
         if not _is_halted_conn(conn, market.trading_day_et()):

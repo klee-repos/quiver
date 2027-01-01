@@ -1430,11 +1430,69 @@ def case_styled_target():
     r.ok("styled_target: exactly what is held -> refused as a sale", "sells whole shares" in str(e), e)
 
 
+def case_unreadable_amounts():
+    """A size that is not a number, or is under 0, never sizes an order or moves the plan.
+
+    ANET 4 shares at $150 is $600 of $2,000, the 30% limit per name."""
+    kinds = ({}, {"type": "limit", "limit_price": 160}, {"type": "stop", "stop_price": 140},
+             {"type": "stop_limit", "stop_price": 155, "limit_price": 160})
+    bad = ("abc", "10%", "", "nan", "inf", "-inf", -0.1, -50, True, False, [10], {"pct": 10})
+    with case() as c:
+        c.snap(positions={"ANET": 4, "CEG": 1, "SGOV": 11})
+        made = []
+        for key in ("target_weight", "buy_dollars", "buy_shares", "sell_dollars", "sell_shares", "sell_fraction"):
+            for value in bad:
+                for kind in kinds:
+                    order = {"ticker": "ANET", key: value, **kind}
+                    e = refusal(lambda: sized(c, [order]))
+                    if e is None:
+                        made.append((key, value, kind.get("type", "market")))
+        r.eq("amounts: no order is built from an unreadable or negative size", made, [])
+        over = [k.get("type", "market") for k in kinds
+                if refusal(lambda: sized(c, [{"ticker": "ANET", "target_weight": 31, **k}])) is None]
+        r.eq("amounts: a target over the limit per name is refused for every order type", over, [])
+        priced = []
+        for price in ("abc", "nan", "inf", -1, 0, True):
+            for kind in ({"type": "limit", "limit_price": price}, {"type": "stop", "stop_price": price},
+                         {"type": "stop_limit", "stop_price": 140, "limit_price": price}, {"limit_price": price}):
+                if refusal(lambda: sized(c, [{"ticker": "ANET", "sell_shares": 1, **kind}])) is None:
+                    priced.append((price, kind.get("type", "market")))
+        r.eq("amounts: no order takes a price that is not a number above 0", priced, [])
+        whole = [v for v in (True, "all", None, "nan", 0) if refusal(lambda: owner_trade(c, ["ANET"], fraction=v)) is None]
+        r.eq("amounts: fraction is 0.25, 0.5 or 1.0, and true is not 1.0", whole, [])
+        b = sized(c, [{"ticker": "ANET", "target_weight": "10", "type": "limit", "limit_price": "160"}])
+        r.eq("amounts: a number written as text still sizes the order",
+             (b["legs"][0]["side"], b["legs"][0]["quantity"]), ("sell", 2.0))
+
+
+def case_unreadable_weights():
+    """A change of the plan takes a weight only as a finite number."""
+    with case() as c:
+        taken = []
+        for value in ("nan", "inf", "abc", "", True, None, [10]):
+            for change in ({"kind": "set_weights", "changes": [{"ticker": "ANET", "target_weight": value}]},
+                           {"kind": "set_weights", "changes": [{"ticker": "ANET", "target_weight": 20,
+                                                                "band": value}]},
+                           {"kind": "drop_company", "ticker": "CEG",
+                            "redistribute": [{"ticker": "ANET", "target_weight": value}]}):
+                if "band" in change.get("changes", [{}])[0] and value is None:
+                    continue                                     # no band given
+                try:
+                    with c.led.connect() as conn:
+                        proposals.validate_change(conn, c.cfg, change)
+                    taken.append((change["kind"], value))
+                except proposals.ProposalError:
+                    pass
+                except Exception as e:  # noqa: BLE001 — a crash is not a refusal
+                    taken.append((change["kind"], value, type(e).__name__))
+        r.eq("weights: an unreadable weight or band is refused", taken, [])
+
+
 CASES = [case_refuse, case_buy, case_sell, case_entry_max, case_order_scale, case_reserve, case_origin_event,
          case_anti_flip, case_origin_owner, case_supersede, case_expiry, case_card, case_drift, case_quote_source,
          case_verdict_table, case_desk_news, case_owner_quote, case_leg_end, case_requote_copy, case_owner_sized,
          case_owner_sized_requote, case_order_types, case_target_skips,
-         case_styled_target]
+         case_styled_target, case_unreadable_amounts, case_unreadable_weights]
 
 if __name__ == "__main__":
     for fn in CASES:
