@@ -1196,52 +1196,24 @@ Path(_db).unlink(missing_ok=True)
 import lib.portfolio as _pf  # noqa: E402
 import lib.goal as _goal  # noqa: E402
 
-# --- portfolio: target$/drift/intent ---
-check("pf: target$ for weight", _pf.target_dollars_for_weight(9, 100.0), 9.0)
-check("pf: target$ equity<=0 -> 0", _pf.target_dollars_for_weight(9, 0), 0.0)
+# --- portfolio: drift ---
 check_true("pf: drift underweight negative", _pf.weight_drift(5.0, 100.0, 9.0) < 0)
 check_true("pf: drift overweight positive", _pf.weight_drift(15.0, 100.0, 9.0) > 0)
 check("pf: needs_rebalance inside band -> False", _pf.needs_rebalance(3.0, 4.0), False)
 check("pf: needs_rebalance outside band -> True", _pf.needs_rebalance(5.0, 4.0), True)
 check("pf: needs_rebalance at boundary -> False", _pf.needs_rebalance(4.0, 4.0), False)
-check("pf: intent underweight -> buy", _pf.rebalance_intent(2.0, 100.0, 9.0, 4.0, "active")[0], "buy")
-check("pf: intent overweight -> trim", _pf.rebalance_intent(20.0, 100.0, 9.0, 4.0, "active")[0], "trim")
-check("pf: intent within band -> hold", _pf.rebalance_intent(10.0, 100.0, 9.0, 4.0, "active")[0], "hold")
-check("pf: intent exiting -> exit", _pf.rebalance_intent(10.0, 100.0, 9.0, 4.0, "exiting")[0], "exit")
-check("pf: intent unheld underweight -> buy", _pf.rebalance_intent(0.0, 100.0, 9.0, 4.0, "active")[0], "buy")
-_targets = [
-    {"ticker": "SMH", "sleeve": "Semis", "target_weight": 9, "band": 4, "status": "active", "quotable": True},
-    {"ticker": "SOL", "sleeve": "Crypto", "target_weight": 3, "band": 2, "status": "active", "quotable": False},
-    {"ticker": "SGOV", "sleeve": "Cash", "target_weight": 45, "band": 0, "status": "active", "quotable": True},
-]
-_book = {r["ticker"]: r for r in _pf.construct_target_book(_targets, {"SMH": 2.0}, 100.0, cash_sleeve_ticker="SGOV")}
-check("pf: SGOV held as cash residual", _book["SGOV"]["intent"], "cash_residual")
-check("pf: SOL skipped (unquotable)", _book["SOL"]["intent"], "skip_unquotable")
-check("pf: SMH underweight -> buy", _book["SMH"]["intent"], "buy")
-check_true("pf: SMH buy delta positive (toward target)", _book["SMH"]["delta_dollars"] > 0)
 
-# --- band = a real no-trade dead-band with a config fallback + edge dollars ---
+# --- band = a real no-trade dead-band with a config fallback ---
 check("pf: resolve_band per-name binds", _pf.resolve_band_pct(3.0, 7.0, 5.0), 3.0)
 check("pf: resolve_band fallback to config when 0", _pf.resolve_band_pct(0.0, 20.0, 5.0), 5.0)
 check("pf: resolve_band capped at weight*0.5", _pf.resolve_band_pct(8.0, 6.0, 5.0), 3.0)
 check("pf: resolve_band config fallback also capped", _pf.resolve_band_pct(0.0, 4.0, 5.0), 2.0)
 check("pf: resolve_band weight 0 -> band 0 (no strand; full unwind to target 0)",
       _pf.resolve_band_pct(3.0, 0.0, 5.0), 0.0)
-# A target-0 but still ACTIVE held name: band resolves to 0, so the trim winds it fully out.
-_bz = [{"ticker": "ZZZ", "sleeve": "s", "target_weight": 0, "band": 0, "status": "active", "quotable": True}]
-_bkz = {r["ticker"]: r for r in _pf.construct_target_book(_bz, {"ZZZ": 16.0}, 200.0, default_band_pct=5.0)}
-check("pf: target-0 active held name has band_dollars 0 (no strand)", _bkz["ZZZ"]["band_dollars"], 0.0)
-check("pf: target-0 active held name -> trim toward exact 0", _bkz["ZZZ"]["intent"], "trim")
-# and the sell sizing winds it fully out (excess over 0+0 = full held mv)
+# A target-0 held name has band 0 (above), so the sell sizing winds it fully out
+# (excess over 0+0 = full held mv).
 check("sig: target-0 trim (band 0) sells the whole overshoot to 0",
       sizing.resolve_target_sell_quantity(1.6, 10.0, 16.0, 0.0, upper_band_dollars=0.0), 1.6)
-# A bandless (band=0) name must pick up the config fallback and emit band_dollars, so it does
-# not churn on any drift and the trim pass can size to the edge.
-_bt = [{"ticker": "AAA", "sleeve": "S", "target_weight": 10, "band": 0, "status": "active", "quotable": True}]
-_bk = {r["ticker"]: r for r in _pf.construct_target_book(_bt, {"AAA": 50.0}, 100.0, default_band_pct=5.0)}
-check("pf: bandless name gets config fallback band (10w,band0,cfg5 -> 5)", _bk["AAA"]["band"], 5.0)
-check("pf: band_dollars = band% * equity", _bk["AAA"]["band_dollars"], 5.0)
-check("pf: SMH band_dollars present (band4 * 100)", _book["SMH"]["band_dollars"], 4.0)
 
 # --- goal: glidepath + progress + coarse regime ---
 check("goal: glidepath elapsed0 == start", _goal.glidepath_target_value(100.0, 15, 12, 0.0), 100.0)

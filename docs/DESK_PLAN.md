@@ -1152,7 +1152,7 @@ Look up in this order: `sec_overrides`, then `company_tickers` (kind `company`),
 | SPCX | 0001181412 | company | SpaceX (IPO June 2026). The ticker also maps to an old SPAC ETF series that still files. |
 | BOT | from the map | cef | Closed-end fund of private robotics stakes. No public holdings to look through; facts are NAV, premium or discount, and fees. |
 | BSOL | from the map | crypto_etf | Spot Solana trust. Facts are price, flows, and fees. |
-| SGOV | from the map | cash | The cash sleeve. As today, `construct_target_book` treats it as residual cash: the desk never buys, sells, or analyzes it. Its weight is the cash the book keeps. |
+| SGOV | from the map | cash | The cash sleeve. It is residual cash: the desk never buys, sells, or analyzes it. Its weight is the cash the book keeps. |
 
 ### 7.3 Filing tiers
 
@@ -1568,8 +1568,8 @@ Input: tickers, `fraction`, origin, the latest snapshot, the book, the settings.
      owner made in chat, `cash_floor_pct` is the set value only (0 when it is `null`). So the
      plan's cash share never blocks a trade the owner asks for; the buffer and a set floor still do.
      Skip the leg if `entry_price_max` is set and the quote is above it.
-   - The cash sleeve (SGOV) gets no leg. As today, `construct_target_book` treats it as
-     residual cash. Its weight is held as cash, and the cash floor protects it.
+   - The cash sleeve (SGOV) gets no leg. It is residual cash. Its weight is held as cash, and
+     the cash floor protects it.
    - `T − v < 0`: sell `lib/sizing.resolve_target_sell_quantity(...) × fraction` shares, to
      the exact target (not the band edge: you approve each trim, so no automatic churn
      follows), with the minimum-notional rule. Long-only: never sell more than the position.
@@ -2336,7 +2336,7 @@ for partial deletes. §14.12 has the import proof.
 | `runlock.py` | 26 | CHANGE | `run_lock(led, name, holder, now_iso, ttl_seconds)` locks one row of the new `run_locks` table (§6.1) by `name`. Add `Ledger.try_acquire_named_lock` / `release_named_lock`. Today one row serves every holder, so the monitor would block the broker. `ttl_seconds` is the unit's time limit: `monitor` 2,400 (`TimeoutStartSec`), `worker` 28,800 and `broker` 3,600 (`RuntimeMaxSec`). The holder is `<boot_id>:<pid>` (`/proc/sys/kernel/random/boot_id`). A caller takes the lock at once when the holder's boot id is not this boot, or when no process has that PID (a SIGKILL skips `finally`). The TTL is a second limit, for a live holder that is stuck. |
 | `benchmark.py` | 123 | KEEP | Edit the docstring: alpha no longer feeds `lib.calibrate` or order dollars. |
 | `goal.py` | 361 | KEEP | Edit the comment that names the analysis prompt (D2). |
-| `portfolio.py` | 148 | KEEP | `construct_target_book`, `rebalance_intent`, `weight_drift`, `needs_rebalance`, `resolve_band_pct`, `target_dollars_for_weight` are the core of `proposals.build_trade` and the drift step. Edit the docstring: `lib.signals` → `lib.sizing`. |
+| `portfolio.py` | 148 | KEEP | `weight_drift`, `needs_rebalance`, `resolve_band_pct` serve the drift step. Edit the docstring: `lib.signals` → `lib.sizing`. |
 | `prompts.py` | 34 | KEEP | `lib/desk/agent.py` and `run_broker.py` call `load_prompt(name)` for `desk`, `analyst`, `news_classifier`, `broker`. |
 | `screener_data.py` | 64 | CHANGE | `screen_companies` (§5.4) calls `yfinance_candidate_provider`. Add an `industry` filter (`EquityQuery('eq', ['industry', ...])`). Rewrite the docstring (no `lib.screener`, no `learn-review`). |
 | `telegram.py` | 227 | CHANGE | Add `api(token, method, params, timeout) -> dict` for the calls `post` cannot make: `reply_markup`, `reply_parameters`, `setMessageReaction`, `sendChatAction`, `answerCallbackQuery`, `editMessageReplyMarkup`, `getUpdates`. `outbox.py` and `chat_bridge.py` use it. |
@@ -2469,7 +2469,6 @@ Move the logic, not the functions:
 | Logic | Source lines | Target |
 |---|---|---|
 | `deployable = Σ position values + buying_power`, fallback to `equity` | 1312-1320, 551-553 | `build_trade` step 3 |
-| `portfolio.construct_target_book(targets, positions_mv, deployable, cash_sleeve_ticker, default_band_pct)` | 1577-1585 | `build_trade` and the drift step |
 | Sell size: `resolve_target_sell_quantity`, then `resolve_sell_quantity_min_notional` with the \$1 floor and bump for an exit, `min_trade_notional` and skip for a trim | 905-921 | `build_trade` sells |
 | Buy size: `room_under_target`, a running `avail_cash = buying_power − buffer − spent`, the `buy_min` floor | 1021-1032, 1067-1093 | `build_trade` buys |
 | `reserve_order` per leg before any broker call | 1103-1108, 936-940 | `build_trade` step 5 |
@@ -2517,7 +2516,7 @@ No table is dropped (§3.2). `_SCHEMA` keeps every `CREATE TABLE`.
 | `schema`, `kill_switch_file` | KEEP | Resolve `KILL` against the repo root, not the process cwd: four processes read it now. |
 | `dry_run` | DELETE | No dry-run stage (§0). The tap is the gate. |
 | `risk.daily_loss_halt_pct`, `risk.min_buying_power_buffer`, `risk.min_trade_notional` | KEEP | `desk-seed` start values for `desk_settings` (§10.3). |
-| `risk.cash_sleeve_ticker`, `risk.rebalance_drift_band_pct` | KEEP | `construct_target_book` arguments; the drift band default. |
+| `risk.cash_sleeve_ticker`, `risk.rebalance_drift_band_pct` | KEEP | The cash sleeve ticker; the drift band default. |
 | `risk.max_actions_per_ticker_per_day`, `risk.max_analyses_per_ticker_per_day`, `risk.rebalance_enabled`, `risk.reconcile_unmanaged`, `risk.conviction_rebalance_min_delta_pct`, `risk.consistency.*` (4) | DELETE | |
 | `order.time_in_force`, `order.market_hours` | KEEP | `exec-check` copies them onto each leg; `broker_guard` requires `gfd` and `regular_hours`. |
 | `order.buy_type`, `order.limit_slippage_pct`, `order.sell_mode`, `order.protective_stop.*` (3) | DELETE | |
