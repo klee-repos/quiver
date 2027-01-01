@@ -1412,10 +1412,29 @@ def case_target_skips():
              "no quote for CEG; refresh the portfolio first")
 
 
+def case_styled_target():
+    """A limit order sized by a target weight buys when the target is above what is held,
+    and sells when it is below."""
+    def run(shares, weight):
+        with case() as c:
+            c.snap(positions={"ANET": shares, "CEG": 1, "SGOV": 11})
+            order = {"ticker": "ANET", "target_weight": weight, "type": "limit", "limit_price": 160}
+            got = []
+            e = refusal(lambda: got.append(sized(c, [order])))
+            return e or (got[0]["legs"][0]["side"], got[0]["legs"][0]["quantity"])
+
+    r.eq("styled_target: above what is held -> buy whole shares", run(1, 25), ("buy", 1.0))
+    r.eq("styled_target: below what is held -> sell whole shares", run(4, 10), ("sell", 2.0))
+    r.eq("styled_target: zero -> sell all", run(4, 0), ("sell", 4.0))
+    e = run(2, 15)  # exactly the $300 of $2,000 held: a sale of nothing, not a buy of nothing
+    r.ok("styled_target: exactly what is held -> refused as a sale", "sells whole shares" in str(e), e)
+
+
 CASES = [case_refuse, case_buy, case_sell, case_entry_max, case_order_scale, case_reserve, case_origin_event,
          case_anti_flip, case_origin_owner, case_supersede, case_expiry, case_card, case_drift, case_quote_source,
          case_verdict_table, case_desk_news, case_owner_quote, case_leg_end, case_requote_copy, case_owner_sized,
-         case_owner_sized_requote, case_order_types, case_target_skips]
+         case_owner_sized_requote, case_order_types, case_target_skips,
+         case_styled_target]
 
 if __name__ == "__main__":
     for fn in CASES:

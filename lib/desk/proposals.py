@@ -438,8 +438,9 @@ def _styled_leg(t, key, o, style, row, price, src, held, v, w_now, dep, cap) -> 
     base_leg = {"ticker": t, "quote": price, "quote_source": src, "weight_now": w_now,
                 "target_weight": float(row["target_weight"] or 0.0), "band": row.get("band"), **style}
     reserve = _reserve_price(style, price)
-    if key in ("buy_dollars", "buy_shares", "target_weight") and not (key == "target_weight" and
-                                                                       (_f(o["target_weight"]) or 0) * dep / 100.0 <= v):
+    # A target weight at or under what is held is a sale; above it, a buy.
+    trims = key == "target_weight" and (_f(o["target_weight"]) or 0) * dep / 100.0 <= v
+    if key in ("buy_dollars", "buy_shares", "target_weight") and not trims:
         if row["status"] != "active":
             raise ProposalError(f"{t} is on its way out of the plan. Add it back with propose_change add_company first")
         if key == "buy_shares":
