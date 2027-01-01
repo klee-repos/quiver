@@ -156,17 +156,18 @@ def desk_seed(led, cfg, *, root: Path, run_strategy_set, seams=None, send=None,
                 summary = events.load_company(led, t, settings=sett, seams=seams, status="holding",
                                               sleeve=r.get("sleeve"))
                 entry = {"ticker": t, "filings": summary.get("filings"), "documents": summary.get("documents")}
-                if summary.get("lookthrough_errors"):
-                    entry["lookthrough_errors"] = summary["lookthrough_errors"]
+                for k in ("errors", "lookthrough_errors"):
+                    if summary.get(k):
+                        entry[k] = summary[k]
                 loaded.append(entry)
-                if not summary.get("lookthrough_errors"):
+                if not (summary.get("errors") or summary.get("lookthrough_errors")):
                     with led.connect() as conn:
                         store.set_state(conn, f"seed_loaded:{t}", now)
             except Exception as e:  # noqa: BLE001 — one bad name never stops the seed
                 loaded.append({"ticker": t, "error": f"{type(e).__name__}: {e}"})
     out["loaded"] = loaded
     # A failed load is not "ok": run desk-seed again before the bridge starts.
-    failed = [l["ticker"] for l in loaded if l.get("error") or l.get("lookthrough_errors")]
+    failed = [l["ticker"] for l in loaded if l.get("error") or l.get("errors") or l.get("lookthrough_errors")]
     if failed:
         out["ok"] = False
         out["failed"] = failed

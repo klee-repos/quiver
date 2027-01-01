@@ -856,7 +856,69 @@ def case_share_class_not_held():
         clock.unpin()
 
 
-CASES = [case_share_class_loaded_after_the_holding, case_share_class_stored_the_filings,
+class Failing(Routes):
+    """``Routes``, but every URL ``fails(url)`` picks answers ``status``."""
+
+    def __init__(self, fails, status=503, **kw):
+        super().__init__(**kw)
+        self.fails, self.status = fails, status
+
+    def __call__(self, url, headers, timeout):
+        if self.fails(url):
+            self.calls.append(url)
+            return (self.status, {}, b"down")
+        return super().__call__(url, headers, timeout)
+
+
+def seed_loaded(root, ticker) -> bool:
+    with root.led().connect() as conn:
+        return bool(store.get_state(conn, f"seed_loaded:{ticker}"))
+
+
+ANET_DOCS = "/Archives/edgar/data/1596532/"
+
+
+def case_seed_retries_a_failed_load():
+    """A name is marked loaded only when its requests got an answer, so the next desk-seed
+    loads what a failed one missed."""
+    clock = FakeClock(NOW).pin_market()
+    try:
+        with temp_root() as root:       # both SOXX sources fail
+            out = seed_desk(root, book=SOXX_BOOK, opener=Failing(lambda u: "browse-edgar" in u, extra=soxx_routes()))
+            n = lambda: one(root.led(), "SELECT COUNT(*) FROM etf_holdings WHERE fund='SOXX'")  # noqa: E731
+            r.eq("seed retry: a fund with a failed N-PORT is not loaded", (seed_loaded(root, "SOXX"), n()), (False, 0))
+            r.ok("seed retry: the seed says it failed", out["ok"] is False and "SOXX" in out.get("failed", []),
+                 out.get("failed"))
+            out = seed_desk(root, book=SOXX_BOOK, opener=Routes(extra=soxx_routes()))
+            r.ok("seed retry: the next seed fetches its holdings", n() > 0, out["loaded"])
+        for label, fails in (("a filing document", lambda u: ANET_DOCS in u),
+                             ("companyfacts", lambda u: "/companyfacts/CIK0001596532" in u)):
+            with temp_root() as root:
+                out = seed_desk(root, opener=Failing(fails))
+                r.eq(f"seed retry: {label} that failed leaves the company unloaded",
+                     (seed_loaded(root, "ANET"), seed_loaded(root, "CEG"), out["ok"], out.get("failed")),
+                     (False, True, False, ["ANET"]))
+                out = seed_desk(root)
+                r.eq(f"seed retry: {label} is fetched by the next seed", (seed_loaded(root, "ANET"), out["ok"]),
+                     (True, True))
+        with temp_root() as root:       # SEC has no such document: an answer, not a failure
+            out = seed_desk(root, opener=Failing(lambda u: ANET_DOCS in u, status=404))
+            r.eq("seed retry: a 404 is an answer", (seed_loaded(root, "ANET"), out["ok"]), (True, True))
+        with temp_root() as root:       # a look-through company's failed request counts for its fund
+            out = seed_desk(root, book=SOXX_BOOK, opener=Failing(
+                lambda u: ANET_DOCS in u, extra=soxx_routes(nport=nport_anet_for_mu())))
+            lt = next(x for x in out["loaded"] if x["ticker"] == "SOXX").get("lookthrough_errors") or []
+            r.ok("seed retry: the fund names the look-through company", any(e.startswith("ANET:") for e in lt), lt)
+            led = root.led()            # the N-PORT answered, so the failed yfinance list is fine
+            with led.connect() as conn:
+                sett = settings_of(root, led)
+            got = events.load_company(led, "SOXX", settings=sett, seams=seams(opener=Routes(extra=soxx_routes())))
+            r.eq("seed retry: a fund with its N-PORT has no load error", got["errors"], [])
+    finally:
+        clock.unpin()
+
+
+CASES = [case_seed_retries_a_failed_load, case_share_class_loaded_after_the_holding, case_share_class_stored_the_filings,
          case_share_class_lookups, case_share_class_not_held, case_dedup, case_holding, case_lookthrough, case_others, case_queue, case_queue_news_group,
          case_companyfacts_down, case_corrupt_gzip,
          case_nport_not_xml, case_nport_other_error]

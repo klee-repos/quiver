@@ -58,6 +58,10 @@ class EdgarNotFound(EdgarError):
     """SEC answered 404."""
 
 
+class EdgarNoContent(EdgarError):
+    """The filing is there and holds nothing to read, so asking again changes nothing."""
+
+
 class UnknownTicker(LookupError):
     """No override and no SEC ticker map row names this ticker."""
 

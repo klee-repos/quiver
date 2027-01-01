@@ -209,8 +209,9 @@ def load_company(led, ticker: str, *, settings: dict, seams: Seams, status: str 
     """Ingest a company or fund. Loading creates no event: a company the sweep does not
     follow yet has every existing filing stored as ``baseline``. For one it follows (this
     ticker or another share class) loading stores no filing row, so what is new still gets
-    its event from the sweep. Returns a summary; an unknown ticker raises
-    ``edgar.UnknownTicker``."""
+    its event from the sweep. Returns a summary; its ``errors`` and ``lookthrough_errors``
+    name what a failed request left out, which loading again fetches. An unknown ticker
+    raises ``edgar.UnknownTicker``."""
     ticker = str(ticker).upper().strip()
     client = seams.client
     now = store.now_iso()
@@ -223,7 +224,7 @@ def load_company(led, ticker: str, *, settings: dict, seams: Seams, status: str 
                              sleeve=sleeve, status_reason=status_reason)
     summary = {"ticker": ticker, "kind": ent["kind"], "cik": ent.get("cik"), "status":
                (existing or {}).get("status", status), "filings": 0, "ingested": [], "documents": 0,
-               "metrics": False, "transcript": None, "lookthrough": [], "lookthrough_errors": []}
+               "metrics": False, "transcript": None, "lookthrough": [], "lookthrough_errors": [], "errors": []}
     kind, cik = ent["kind"], ent.get("cik")
     if kind in ("company", "cef", "crypto_etf") and cik:
         subs = client.get_json(edgar.submissions_url(cik))
@@ -248,12 +249,16 @@ def load_company(led, ticker: str, *, settings: dict, seams: Seams, status: str 
             res = _ingest(led, client, ticker=ticker, cik=cik, filing=f)
             summary["ingested"].append({"accession": f["accession"], "form": f["form"], "ok": res.get("ok"),
                                         "error": res.get("error")})
+            if res.get("retry"):
+                summary["errors"].append(f"{f['form']} {f['accession']}: {res.get('error')}")
         try:
             cf = client.get_json(edgar.companyfacts_url(cik))
             with led.connect() as conn:
                 xbrl.upsert_companyfacts(conn, cf)
         except edgar.EdgarError as e:
             log.warning("companyfacts %s: %s", ticker, e)
+            if not isinstance(e, edgar.EdgarNotFound):     # a filer may have no XBRL facts
+                summary["errors"].append(f"companyfacts: {e}")
         if kind == "company":
             summary["metrics"] = compute_company_metrics(led, ticker, cik=cik, settings=settings,
                                                          seams=seams) is not None
@@ -279,6 +284,11 @@ def load_company(led, ticker: str, *, settings: dict, seams: Seams, status: str 
                                                          series_id=ent["series_id"], now=now).get("status")
             except edgar.EdgarError as e:
                 summary["nport_error"] = str(e)
+                summary["errors"].append(f"N-PORT: {e}")
+        # The yfinance list is a supplement: its failure matters when N-PORT gave no holdings.
+        if "top_error" in summary and "nport_error" not in summary and \
+                summary.get("nport") not in ("stored", "unchanged"):
+            summary["errors"].append(f"top holdings: {summary['top_error']}")
         with led.connect() as conn:
             lt = lookthrough_union(conn, ticker)
             etf.mark_lookthrough(conn, ticker, lt, now=now)
@@ -286,8 +296,10 @@ def load_company(led, ticker: str, *, settings: dict, seams: Seams, status: str 
         if depth == 0:
             for r in lt:
                 try:
-                    load_company(led, r["ticker"], settings=settings, seams=seams, status="watch",
-                                 status_reason=etf.lookthrough_reason(ticker, r["weight_pct"]), depth=1)
+                    child = load_company(led, r["ticker"], settings=settings, seams=seams, status="watch",
+                                         status_reason=etf.lookthrough_reason(ticker, r["weight_pct"]), depth=1)
+                    if child["errors"]:
+                        summary["lookthrough_errors"].append(f"{r['ticker']}: {'; '.join(child['errors'])}")
                 except Exception as e:  # noqa: BLE001 — one bad look-through name never stops the fund
                     log.warning("look-through %s/%s: %s", ticker, r["ticker"], e)
                     summary["lookthrough_errors"].append(f"{r['ticker']}: {type(e).__name__}: {e}")

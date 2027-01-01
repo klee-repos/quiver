@@ -447,7 +447,8 @@ def ingest_filing(conn, client, *, ticker: str, cik, accession: str, form: str,
     20-F (3D) stores ``<key>-added`` and ``<key>-removed`` against the previous ingested
     filing of the same form; a form's first filing stores no diff, and an empty diff stores
     nothing. Every fetch runs before the first write. A failure sets
-    ``filings.ingest_error`` and returns ``ok`` False; a 403 also raises ``EdgarBlocked``.
+    ``filings.ingest_error`` and returns ``ok`` False, with ``retry`` True when a request
+    failed; a 403 also raises ``EdgarBlocked``.
     Returns ``{accession, form, ok, keys, documents, diffs, error}``."""
     ticker = str(ticker).upper()
     form = str(form or "").strip().upper()
@@ -460,19 +461,22 @@ def ingest_filing(conn, client, *, ticker: str, cik, accession: str, form: str,
     published = (frow["accepted_at"] or frow["filed_date"]) if frow else None
     try:
         if not primary_doc:
-            raise edgar.EdgarError("the filing has no primary document")
+            raise edgar.EdgarNoContent("the filing has no primary document")
         url = edgar.archive_url(cik, accession, primary_doc)
         text = html_to_text(client.get_text(url))
         parts = [(k, title, t, url) for k, title, t in split_sections(text, form)]
         if base in BODY_FORMS:
             parts += exhibit_sections(client, cik, accession, form)
         if not parts:
-            raise edgar.EdgarError("the primary document has no text")
+            raise edgar.EdgarNoContent("the primary document has no text")
     except Exception as e:  # noqa: BLE001
         out["error"] = f"{type(e).__name__}: {e}"[:500]
         conn.execute("UPDATE filings SET ingest_error=? WHERE accession=?", (out["error"], accession))
         if isinstance(e, edgar.EdgarBlocked):
             raise
+        # A request that got no answer can work next time; a 404 or an empty filing is an answer.
+        out["retry"] = isinstance(e, edgar.EdgarError) and \
+            not isinstance(e, (edgar.EdgarNotFound, edgar.EdgarNoContent))
         return out
     texts = {}
     for key, title, t, u in parts:
