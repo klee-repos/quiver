@@ -24,7 +24,7 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from lib.desk import store
+from lib.desk import edgar, store
 
 log = logging.getLogger(__name__)
 
@@ -207,7 +207,7 @@ def fiscal_quarter(conn, *, cik: str, report_date) -> Optional[str]:
     d = _as_date(report_date)
     if not cik or d is None:
         return None
-    cik10 = str(cik).strip().zfill(10)
+    cik10 = edgar.cik10(cik)
     low = (d - timedelta(days=MATCH_WINDOW_DAYS)).isoformat()
     row = conn.execute(
         "SELECT fy, fp FROM xbrl_facts WHERE cik=? AND taxonomy != 'dei' "
