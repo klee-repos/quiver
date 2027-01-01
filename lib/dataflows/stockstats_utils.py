@@ -1,4 +1,3 @@
-import re
 import time
 import logging
 
@@ -32,7 +31,7 @@ def yf_retry(func, max_retries=3, base_delay=2.0):
 
 
 def _clean_dataframe(data: pd.DataFrame) -> pd.DataFrame:
-    """Normalize a stock DataFrame for stockstats: parse dates, drop invalid rows, fill price gaps."""
+    """Normalize a stock DataFrame: parse dates, drop invalid rows, fill price gaps."""
     data["Date"] = pd.to_datetime(data["Date"], errors="coerce")
     data = data.dropna(subset=["Date"])
 
@@ -42,45 +41,6 @@ def _clean_dataframe(data: pd.DataFrame) -> pd.DataFrame:
     data[price_cols] = data[price_cols].ffill().bfill()
 
     return data
-
-
-# Bars each indicator NEEDS before its value means what its name says. stockstats rolls
-# with min_periods=1, so a short frame still returns a value under a long-window name. Keep
-# a table, not a digit-in-name heuristic: that would leave RSI/MACD/BOLL/ATR unmasked.
-# Windows are stockstats' defaults (``stockstats.dft_windows``); the derived columns
-# ``macds``/``macdh``/``boll_ub``/``boll_lb`` report none, so they are named here.
-_MIN_PERIODS = {
-    "close_200_sma": 200, "close_50_sma": 50, "close_10_ema": 10,
-    "rsi": 14, "atr": 14,
-    "boll": 20, "boll_ub": 20, "boll_lb": 20,
-    "macd": 26,                    # longest constituent EMA span
-    "macds": 34, "macdh": 34,      # a 9-period EMA *of* the 26-span macd line: 26 + 9 - 1
-}
-
-_WINDOW_IN_NAME = re.compile(r"_(\d+)_")
-
-
-def min_periods_for(indicator: str) -> "int | None":
-    """Bars ``indicator`` needs before its value is meaningful, or ``None`` when unknown.
-
-    Table first, then a numeric-suffix fallback for names that carry their window
-    (``rsi_14``, ``close_20_sma``). ``None`` means "do not mask": never suppress a value
-    on a guess.
-    """
-    name = str(indicator or "").strip().lower()
-    if name in _MIN_PERIODS:
-        return _MIN_PERIODS[name]
-    m = _WINDOW_IN_NAME.search(f"_{name}_")
-    return int(m.group(1)) if m else None
-
-
-def indicator_at(df, indicator: str, row: int = -1):
-    """Value of ``indicator`` at ``row``, or NaN when the frame is SHORTER than the window
-    that indicator needs."""
-    need = min_periods_for(indicator)
-    if need is not None and len(df) < need:
-        return float("nan")
-    return df[indicator].iloc[row]
 
 
 def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
