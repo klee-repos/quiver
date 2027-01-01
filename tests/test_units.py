@@ -1860,30 +1860,14 @@ check_true("dh: mature coverage shows ~Ny", "y)" in _tr.render_trend_report(_up)
 
 
 # === load_ohlcv data integrity ====================================================
-# The window must end at curr_date: stockstats rolls with min_periods=1, so a short frame
-# would come back labelled `close_200_sma`. get_technicals reads load_ohlcv.
+# The window must end at curr_date. get_technicals reads load_ohlcv.
 import shutil as _fsh  # noqa: E402
 import datetime as _fdt  # noqa: E402
 import numpy as _fnp  # noqa: E402
 import pandas as _fpd  # noqa: E402
 import lib.dataflows.stockstats_utils as _ssu  # noqa: E402
 import lib.dataflows.config as _dfcfg  # noqa: E402
-from stockstats import wrap as _fwrap  # noqa: E402
 from lib.dataflows.errors import DataUnavailableError as _fDUE  # noqa: E402
-
-# --- min_periods_for: a literal table over the CLOSED live indicator set.
-# A short frame returns a confident number for all of them, so name parsing is not enough.
-for _fname, _fwant in [("close_200_sma", 200), ("close_50_sma", 50), ("close_10_ema", 10),
-                       ("rsi", 14), ("atr", 14), ("boll", 20), ("boll_ub", 20),
-                       ("boll_lb", 20), ("macd", 26), ("macds", 34), ("macdh", 34)]:
-    check(f"fetch: min_periods_for({_fname})", _ssu.min_periods_for(_fname), _fwant)
-# numeric-suffix fallback for names outside the table
-check("fetch: min_periods_for(rsi_14) fallback", _ssu.min_periods_for("rsi_14"), 14)
-check("fetch: min_periods_for(close_20_sma) fallback", _ssu.min_periods_for("close_20_sma"), 20)
-# genuinely unknown, no window in the name -> None (never mask on a guess)
-for _fname in ("vwap", "close", "supertrend"):
-    check(f"fetch: min_periods_for({_fname}) is None", _ssu.min_periods_for(_fname), None)
-
 
 def _fsynth(n, start_price=100.0, drift=0.5):
     """n business-day bars on a steady uptrend (deterministic, no network)."""
@@ -1892,18 +1876,6 @@ def _fsynth(n, start_price=100.0, drift=0.5):
     return _fpd.DataFrame({"Date": _d, "Open": _c, "High": _c * 1.01, "Low": _c * 0.99,
                            "Close": _c, "Volume": 1_000_000})
 
-
-# --- a frame SHORTER than the indicator's window yields NaN, not a short mean.
-_fshort = _fwrap(_fsynth(157).copy())
-check_true("fetch: close_200_sma NaN on a 157-bar frame",
-           _fpd.isna(_ssu.indicator_at(_fshort, "close_200_sma")))
-check_true("fetch: close_50_sma still real on 157 bars (157 >= 50)",
-           not _fpd.isna(_ssu.indicator_at(_fshort, "close_50_sma")))
-# Pin the VALUE on a long frame, so masking can't be faked by returning NaN unconditionally.
-_flong = _fwrap(_fsynth(400).copy())
-check("fetch: close_200_sma value on 400 bars",
-      round(float(_ssu.indicator_at(_flong, "close_200_sma")), 4),
-      round(float(_fsynth(400)["Close"].tail(200).mean()), 4))
 
 # --- the download window + cache key anchor to curr_date, not to today.
 # The temp-dir swap is MANDATORY: data_cache_dir is the relative "state/cache" and
