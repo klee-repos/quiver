@@ -14,7 +14,6 @@ This module reads no trading limit and no broker data.
 
 from __future__ import annotations
 
-import json
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -196,33 +195,6 @@ def _match_key(name) -> str:
     """The key two names match on: the normalized name with no spaces. "Amazon.com" and
     "AMAZON COM" give one key."""
     return normalize_name(name).replace(" ", "")
-
-
-def load_ticker_map_rows(conn, company_tickers_json, now: str) -> int:
-    """Copy SEC ``company_tickers.json`` into ``sec_ticker_map`` (source ``company_tickers``),
-    in file order. Takes the parsed dict, or its JSON text or bytes. Returns the row count."""
-    data = company_tickers_json
-    if isinstance(data, (bytes, str)):
-        data = json.loads(data)
-    if isinstance(data, dict):
-        keys = sorted(data, key=lambda k: int(k) if str(k).isdigit() else 0)
-        items = [data[k] for k in keys]
-    else:
-        items = list(data or [])
-    n = 0
-    for it in items:
-        ticker = str(it.get("ticker") or "").upper().strip()
-        cik = it.get("cik_str")
-        if not ticker or cik in (None, ""):
-            continue
-        conn.execute(
-            "INSERT INTO sec_ticker_map (ticker, cik, series_id, title, source, fetched_at) "
-            "VALUES (?, ?, NULL, ?, 'company_tickers', ?) ON CONFLICT(ticker) DO UPDATE SET "
-            "cik=excluded.cik, title=excluded.title, source=excluded.source, "
-            "fetched_at=excluded.fetched_at",
-            (ticker, str(int(cik)).zfill(10), it.get("title"), now))
-        n += 1
-    return n
 
 
 def _name_index(conn) -> dict:
