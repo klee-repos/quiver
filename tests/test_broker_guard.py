@@ -920,6 +920,7 @@ def case_review_match(root, clock):
     table(buy, "market sell", good, (
         ("another quantity", {"quantity": "1.604"}, False),
         ("under the sixth place off", {"quantity": "1.6030001"}, True),
+        ("over the sixth place off", {"quantity": "1.603001"}, False),
         ("no quantity", {"quantity": None}, False), ("a dollar amount too", {"dollar_amount": "1.00"}, False),
         ("an empty dollar amount", {"dollar_amount": ""}, True),
         ("a price on a market leg is not compared", {"stop_price": "1.00"}, True)))
