@@ -334,7 +334,7 @@ OVERRIDES = (
      "NAV, premium or discount, and fees."),
     ("BSOL", None, "crypto_etf", "Spot Solana trust. Facts are price, flows, and fees."),
     ("SGOV", None, "cash",
-     "The cash sleeve. As today, `construct_target_book` treats it as residual cash: the desk never "
+     "The cash sleeve. It is residual cash: the desk never "
      "buys, sells, or analyzes it. Its weight is the cash the book keeps."),
 )
 
