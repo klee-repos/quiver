@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_fakes import FakeClock, Results, fx, fx_bytes, rh_snap_file, temp_root  # noqa: E402
 
 from lib import notify, runlock  # noqa: E402
-from lib.desk import brokerq, execution, findings, news, proposals, sections, store, transcripts  # noqa: E402
+from lib.desk import (brokerq, edgar, execution, findings, news, proposals, sections, store,  # noqa: E402
+                      transcripts, xbrl)
 from lib.ledger import Ledger  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "deploy" / "runner"))
@@ -841,9 +842,25 @@ def case_time_parsing():
         r.eq(f"time card bad {bad!r}", last_line(bad), "Reply yes or tap Approve. " + notify._until(None, None))
 
 
+def case_cik():
+    """The XBRL store and the transcript quarter lookup pad a CIK like edgar does."""
+    with temp_root() as root:
+        with root.led().connect() as conn:
+            for raw in (1596532, "1596532", "0001596532", " 1596532 "):
+                r.eq(f"cik edgar and xbrl {raw!r}", (edgar.cik10(raw), xbrl.cik10(raw)),
+                     ("0001596532", "0001596532"))
+            xbrl.upsert_companyfacts(conn, {"cik": 1596532, "facts": {"us-gaap": {"Revenues": {"units": {"USD": [
+                {"start": "2026-04-01", "end": "2026-06-30", "val": 5, "accn": "a", "fy": 2026, "fp": "Q2",
+                 "form": "10-Q", "filed": "2026-08-01"}]}}}}})
+            r.eq("cik facts stored padded", [x[0] for x in conn.execute("SELECT cik FROM xbrl_facts")], ["0001596532"])
+            for raw in ("1596532", "0001596532", 1596532):
+                r.eq(f"cik fiscal quarter finds {raw!r}",
+                     transcripts.fiscal_quarter(conn, cik=raw, report_date="2026-08-04"), "2026Q2")
+
+
 CASES = [case_schema_all, case_schema_rerun, case_fts_triggers, case_fts_sync, case_checks, case_dedup,
          case_migrate, case_named_locks, case_search, case_shared_reads, case_redact,
-         case_trigger_file, case_time_parsing]
+         case_trigger_file, case_time_parsing, case_cik]
 
 if __name__ == "__main__":
     for case in CASES:

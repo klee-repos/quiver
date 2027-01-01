@@ -28,6 +28,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from lib.desk import edgar, store
+from lib.desk.edgar import cik10
 
 TAXONOMIES = ("us-gaap", "ifrs-full", "dei")
 MAX_MISSES = 10
@@ -76,11 +77,6 @@ FINANCIAL_KEYS = ("revenue", "gross_profit", "operating_income", "net_income", "
 
 class XbrlError(ValueError):
     """An unknown metric or a bad argument."""
-
-
-def cik10(cik) -> str:
-    """The 10-digit, zero-padded CIK string."""
-    return f"{int(str(cik).strip()):010d}"
 
 
 # --- ingest --------------------------------------------------------------------------
