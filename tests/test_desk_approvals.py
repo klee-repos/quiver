@@ -1224,6 +1224,94 @@ def case_words_policy():
             fc.unpin()
 
 
+def case_words_outcomes():
+    """What a typed decision answers once its card is picked: expiry, too late, and no popup."""
+    for text, tail in (("no", ", so nothing changed."), ("yes approve", ". Ask me for fresh numbers.")):
+        with fresh_root() as root:
+            fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
+            try:
+                p, _tg = trade(root, fc)
+                mid = p["tg_message_id"] + 1
+                _owner_says(root, text, mid)
+                res = words(root, mid, at(p["expires_at"]))  # the expiry second itself is too late
+                r.eq(f"outcome: {text!r} on an expired card says so",
+                     (res.get("ok"), res["answer"], res["label"], res["messages"], res["card_message_id"],
+                      res["by_words"], res["pure"]),
+                     (False, "Expired", "Expired", [f"#{p['id']} expired before your reply{tail}"],
+                      p["tg_message_id"], True, True))
+                r.eq(f"outcome: {text!r} on an expired card ends it and sends nothing",
+                     (prop(root, p["id"])["state"], [l["state"] for l in legs(root, p["id"])], jobs(root, p["id"])),
+                     ("expired", ["expired"], []))
+            finally:
+                fc.unpin()
+
+    # A card that someone else decides between the pick and the claim.
+    def taken(real):
+        def run(led, cfg_or_prop, *a, **kw):
+            with led.transaction() as conn:
+                conn.execute("UPDATE proposals SET state='rejected'")
+            return real(led, cfg_or_prop, *a, **kw)
+        return run
+
+    for text, name, want in (("no", "_reject", []), ("yes approve", "_approve_trade", ["#{}: Rejected."])):
+        with fresh_root() as root:
+            fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
+            real = getattr(approvals, name)
+            try:
+                p, _tg = trade(root, fc)
+                mid = p["tg_message_id"] + 1
+                _owner_says(root, text, mid)
+                setattr(approvals, name, taken(real))
+                res = words(root, mid, at("2026-08-05T14:01:00Z"))
+                r.eq(f"outcome: {text!r} on a card decided meanwhile",
+                     (res.get("ok"), res["messages"], res["card_message_id"], jobs(root, p["id"])),
+                     (False, [m.format(p["id"]) for m in want], p["tg_message_id"], []))
+            finally:
+                setattr(approvals, name, real)
+                fc.unpin()
+
+    # A held order: a yes says when it sends; a cancel works even past the card's expiry, and
+    # says "too late" when the job is gone by then.
+    with fresh_root() as root:
+        fc = FakeClock("2026-08-05T20:40:00Z").pin_market()
+        real = approvals._cancel_held
+        try:
+            p, _tg = trade(root, fc, snap="2026-08-05T20:40:00Z", at="2026-08-05T20:44:00Z")
+            _owner_says(root, "yes approve", p["tg_message_id"] + 1, when="2026-08-05T20:46:00Z")
+            res = words(root, p["tg_message_id"] + 1, at("2026-08-05T20:46:00Z"))
+            r.eq("outcome: a yes after the close holds the order and says when it sends",
+                 (res["ok"], res.get("held"), res["messages"][0].startswith(f"Approved #{p['id']}. It sends at ")),
+                 (True, "2026-08-06T13:40:00Z", True))
+            with root.led().transaction() as conn:
+                conn.execute("UPDATE proposals SET expires_at='2026-08-05T20:47:00Z' WHERE id=?", (p["id"],))
+            _owner_says(root, "cancel it", p["tg_message_id"] + 2, when="2026-08-05T21:00:00Z")
+            approvals._cancel_held = lambda *a: None
+            res = words(root, p["tg_message_id"] + 2, at("2026-08-05T21:00:00Z"))
+            r.eq("outcome: a cancel that finds no held job is too late",
+                 (res.get("ok"), res["answer"], res["messages"], prop(root, p["id"])["state"]),
+                 (False, "Too late to cancel: it is going to Robinhood now.", [], "approved"))
+            approvals._cancel_held = real
+            res = words(root, p["tg_message_id"] + 2, at("2026-08-05T21:00:00Z"))
+            r.eq("outcome: a held order past its card's expiry is cancelled, not expired",
+                 (res["ok"], prop(root, p["id"])["state"]), (True, "rejected"))
+        finally:
+            approvals._cancel_held = real
+            fc.unpin()
+
+    # A change card confirmed by a typed yes.
+    with fresh_root() as root:
+        fc = FakeClock("2026-08-05T13:35:00Z").pin_market()
+        try:
+            ch = _change(root, fc, "2026-08-05T14:00:10Z")
+            mid = ch["tg_message_id"] + 1
+            _owner_says(root, "yes approve", mid)
+            res = words(root, mid, at("2026-08-05T14:01:00Z"), yf_price_fn=FakePrices())
+            r.eq("outcome: a yes on a change card says it is applied",
+                 (res["ok"], res["messages"]), (True, [f"Done, #{ch['id']} is applied."]))
+        finally:
+            fc.unpin()
+
+
 def case_reader():
     """``reading``: the options of the call, and a reply that is not the asked shape."""
     good = '{"decision": "reject", "card": null, "strength": "explicit", "only_decision": true}'
@@ -1278,7 +1366,7 @@ def case_reader():
 def main() -> int:
     for case in (case_identity, case_state, case_gate, case_held, case_claim_once, case_txn, case_reject,
                  case_only_caller, case_words,
-                 case_words_policy, case_reader):
+                 case_words_policy, case_words_outcomes, case_reader):
         try:
             case()
         except Exception as e:  # noqa: BLE001
