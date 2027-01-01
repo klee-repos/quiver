@@ -918,9 +918,11 @@ def exec_commit(led, cfg: Config, proposal_id: int, file_obj: dict, *, now_dt=No
                              "AND state='placing'", (json.dumps(unwrap(res)), leg["ref_id"]))
                 out.append({"ref_id": leg["ref_id"], "state": "broker_rejected"})
             else:
+                body = unwrap(res)
+                if isinstance(body, str):
+                    body = {"text": body}
                 conn.execute("UPDATE orders SET result_json=? WHERE ref_id=? AND state='placing'",
-                             (json.dumps(unwrap(res)) if not isinstance(unwrap(res), str) else json.dumps({"text": unwrap(res)}),
-                              leg["ref_id"]))
+                             (json.dumps(body), leg["ref_id"]))
                 out.append({"ref_id": leg["ref_id"], "state": "placing"})
     return {"ok": True, "legs": out}
 
