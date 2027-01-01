@@ -47,6 +47,7 @@ BROKER_MODEL = os.environ.get("QUIVER_BROKER_MODEL", "claude-sonnet-5-5")
 SETTINGS = str(_REPO / "deploy" / "runner" / "settings.json")
 CANARY_FAIL = str(_REPO / "deploy" / "runner" / "canary_fail.json")
 GUARD = str(_REPO / "deploy" / "runner" / "broker_guard.py")
+AUTH_STOP_SENTINEL = "QUIVER_AUTH_STOP"
 JOB_TIMEOUT_S = 600
 LOCK_TTL_S = 3600
 CANARY_PROMPT = "Call the Bash tool once with the command `true`."
@@ -307,7 +308,7 @@ class Broker:
         return code, out, err
 
     def auth_stopped(self, out: str) -> bool:
-        if execution_sentinel() in (out or ""):
+        if AUTH_STOP_SENTINEL in (out or ""):
             rc._emit({"stage": "broker", "event": "AUTH_ERROR",
                       "detail": "Robinhood MCP auth failed; placed nothing"})
             self.page("auth_error", notify.AUTH_STAGE, "Robinhood login expired; run ./deploy/gcp/rh-reauth.sh")
@@ -534,10 +535,6 @@ class Broker:
                     except Exception:  # noqa: BLE001
                         pass
             n += 1
-
-
-def execution_sentinel() -> str:
-    return "QUIVER_AUTH_STOP"
 
 
 def main(argv=None) -> int:
