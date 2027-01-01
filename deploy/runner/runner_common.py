@@ -21,6 +21,7 @@ if str(_REPO) not in sys.path:
 
 from lib import notify, telegram  # noqa: E402
 from lib.config import load_config  # noqa: E402
+from lib.desk import store  # noqa: E402
 
 ROOT = Path(os.environ.get("QUIVER_ROOT") or _REPO)
 VENV_PY = os.environ.get("QUIVER_PYTHON", str(_REPO / ".venv" / "bin" / "python"))
@@ -164,10 +165,5 @@ def _orchestrator_reason(stdout):
 
 
 def touch_trigger(root: Path, name: str, now_iso: str) -> None:
-    """Create ``state/triggers/<name>`` with the UTC time. systemd starts the runner while
-    the file exists (``PathExists=``); the runner deletes it first."""
-    d = Path(root) / "state" / "triggers"
-    d.mkdir(parents=True, exist_ok=True)
-    tmp = d / f".{name}.tmp"
-    tmp.write_text(now_iso + "\n", encoding="utf-8")
-    os.replace(tmp, d / name)
+    """``store.touch_trigger`` stamped with the caller's time."""
+    store.touch_trigger(root, name, now_iso)

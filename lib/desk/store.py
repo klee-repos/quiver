@@ -536,9 +536,10 @@ def set_state(conn, key: str, value) -> None:
                  "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
 
 
-def touch_trigger(root, name: str) -> None:
-    """Create ``state/triggers/<name>`` (``worker`` or ``broker``) with the UTC time.
-    systemd starts the runner while the file exists; the runner deletes it first."""
+def touch_trigger(root, name: str, now: Optional[str] = None) -> None:
+    """Create ``state/triggers/<name>`` (``worker`` or ``broker``) with the UTC time (``now``,
+    else the clock). systemd starts the runner while the file exists (``PathExists=``); the
+    runner deletes it first."""
     import os
     from pathlib import Path
     if name not in ("worker", "broker"):
@@ -546,7 +547,7 @@ def touch_trigger(root, name: str) -> None:
     d = Path(root) / "state" / "triggers"
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / f".{name}.tmp"
-    tmp.write_text(now_iso() + "\n", encoding="utf-8")
+    tmp.write_text((now_iso() if now is None else now) + "\n", encoding="utf-8")
     os.replace(tmp, d / name)
 
 
