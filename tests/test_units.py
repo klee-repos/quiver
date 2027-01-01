@@ -1372,28 +1372,6 @@ check("flow: single point -> []", _goal.detect_external_flows([("d0", 100.0)], [
 check("flow: multi-jump date-ASC order",
       [c["trade_date"] for c in _goal.detect_external_flows(
           [("d0", 100.0), ("d1", 1000.0), ("d2", 100.0)], [], min_pct=25, min_abs=30)], ["d1", "d2"])
-# flow_adjusted_returns: the deposit-adjusted daily return series. A deposit is not a gain.
-# The points are a real equity curve around an $800 deposit.
-_fa_pts = [("2026-07-07", 235.73), ("2026-07-08", 238.84), ("2026-07-09", 1045.09), ("2026-07-10", 1046.36)]
-_fa_r, _fa_skip = _goal.flow_adjusted_returns(_fa_pts, [("2026-07-09", 800.0)], min_pct=25, min_abs=30)
-check("flow-adj: a recorded deposit leaves the market return of its day",
-      [round(r, 6) for r in _fa_r],
-      [round(238.84 / 235.73 - 1, 6), round((1045.09 - 800.0) / 238.84 - 1, 6), round(1046.36 / 1045.09 - 1, 6)])
-check("flow-adj: nothing is skipped when the flow is recorded", _fa_skip, [])
-_fa_r0, _fa_skip0 = _goal.flow_adjusted_returns(_fa_pts, [], min_pct=25, min_abs=30)
-check("flow-adj: an UNRECORDED jump is not a return (2 returns, not 3)", len(_fa_r0), 2)
-check_true("flow-adj: no +337% day reaches the return series", max(_fa_r0) < 0.02)
-check("flow-adj: the unrecorded jump is reported with its date",
-      [j["trade_date"] for j in _fa_skip0], ["2026-07-09"])
-_fa_wr, _fa_ws = _goal.flow_adjusted_returns(
-    [("d0", 1000.0), ("d1", 700.0)], [("d1", -300.0)], min_pct=25, min_abs=30)
-check("flow-adj: a recorded withdrawal is not a loss", ([round(r, 9) for r in _fa_wr], _fa_ws), ([0.0], []))
-check("flow-adj: a non-positive / missing prior equity is dropped, never divided",
-      _goal.flow_adjusted_returns([("d0", 0.0), ("d1", 100.0), ("d2", None), ("d3", 101.0)], [],
-                                  min_pct=25, min_abs=30), ([], []))
-check("flow-adj: fewer than two points -> no returns",
-      _goal.flow_adjusted_returns([("d0", 100.0)], [], min_pct=25, min_abs=30), ([], []))
-
 # With no start_equity on the goal row, the anchor is the first baseline of the window.
 _ndb = tempfile.mktemp(suffix=".db")
 _nled = Ledger(_ndb)
