@@ -100,6 +100,8 @@ def desk_seed(led, cfg, *, root: Path, run_strategy_set, seams=None, send=None,
     # 3. One holding company per active book row.
     rows = led.active_target_portfolio(goal["id"], statuses=("active",))
     added = 0
+    # A name the broker cannot quote is not an SEC listing: its symbol names something else.
+    unquotable = {str(r["ticker"]).upper() for r in rows if r.get("quotable") == 0}
     with led.connect() as conn:
         for r in rows:
             t = str(r["ticker"]).upper()
@@ -108,6 +110,8 @@ def desk_seed(led, cfg, *, root: Path, run_strategy_set, seams=None, send=None,
                     store.set_company_status(conn, t, "holding", "in the seeded book", now)
                 continue
             try:
+                if t in unquotable:
+                    raise edgar.UnknownTicker(t)
                 ent = edgar.resolve(conn, t)
             except edgar.UnknownTicker:
                 ent = {"kind": "company", "cik": None, "series_id": None, "title": None}
@@ -146,7 +150,7 @@ def desk_seed(led, cfg, *, root: Path, run_strategy_set, seams=None, send=None,
             with led.connect() as conn:
                 comp = store.get_company(conn, t)
                 done = store.get_state(conn, f"seed_loaded:{t}")
-            if done or comp is None or comp["kind"] == "cash":
+            if done or comp is None or comp["kind"] == "cash" or t in unquotable:
                 continue
             try:
                 summary = events.load_company(led, t, settings=sett, seams=seams, status="holding",
@@ -181,7 +185,7 @@ def desk_seed(led, cfg, *, root: Path, run_strategy_set, seams=None, send=None,
         for r in sorted(rows, key=size, reverse=True):
             t = str(r["ticker"]).upper()
             comp = store.get_company(conn, t)
-            if comp is None or comp["kind"] == "cash":
+            if comp is None or comp["kind"] == "cash" or t in unquotable:
                 continue
             exists = conn.execute("SELECT 1 FROM jobs WHERE kind='deep_dive' AND payload_json LIKE ?",
                                   (f'%"ticker": "{t}"%',)).fetchone()

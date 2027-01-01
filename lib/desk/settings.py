@@ -123,13 +123,13 @@ def seed(conn, cfg, now: str) -> int:
 
 
 def cash_floor_pct(settings: dict, book_rows: list, cash_ticker: str) -> float:
-    """The cash floor in % of deployable. ``None`` follows the cash sleeve's target
-    weight, so a change to that weight moves the floor with it."""
+    """The cash floor in % of deployable. ``None`` follows the plan's cash share: the cash
+    sleeve's target weight, so a change to that weight moves the floor with it, and the
+    weight of each name the broker cannot quote, which is held as cash."""
     v = settings.get("cash_floor_pct")
     if v is not None:
         return float(v)
     cash = str(cash_ticker or "SGOV").upper()
-    for r in book_rows:
-        if str(r.get("ticker", "")).upper() == cash and r.get("status", "active") == "active":
-            return float(r.get("target_weight") or 0.0)
-    return 0.0
+    return sum(float(r.get("target_weight") or 0.0) for r in book_rows
+               if r.get("status", "active") == "active"
+               and (str(r.get("ticker", "")).upper() == cash or r.get("quotable") == 0))

@@ -137,6 +137,9 @@ def resumed_equity_key(day: str) -> str:
     return f"halt_resumed_equity:{day}"
 
 
+UNQUOTABLE = "the broker cannot quote it (quotable: false)"
+
+
 def active_goal(conn) -> Optional[dict]:
     row = conn.execute("SELECT * FROM strategy_goal WHERE status='active' "
                        "ORDER BY id DESC LIMIT 1").fetchone()
@@ -224,9 +227,9 @@ def _last_known_price(conn, sym: str, pos: Optional[dict]) -> Optional[float]:
 
 def prefetch_prices(led, tickers=(), *, now_dt=None, yf_price_fn=None):
     """A ``yf_price_fn`` for a write transaction. It asks yfinance BEFORE the transaction
-    for every book name, every snapshot position and ``tickers`` that has no fresh snapshot
-    quote, and answers from that cache inside it. No write lock waits on a network call.
-    A name the cache does not hold still asks yfinance (rare: a name outside the book)."""
+    for every book name the broker can quote, every snapshot position and ``tickers`` that
+    has no fresh snapshot quote, and answers from that cache inside it. No write lock waits
+    on a network call. A name the cache does not hold still asks yfinance (rare: a name outside the book)."""
     now_dt = now_dt or store.utc_now()
     fn = yf_price_fn or quotes.yf_last_price
     with led.connect() as conn:
@@ -235,6 +238,7 @@ def prefetch_prices(led, tickers=(), *, now_dt=None, yf_price_fn=None):
         snap = latest_snapshot(conn) or {}
         names = {str(r["ticker"]).upper() for r in rows} | {str(t).upper() for t in (snap.get("positions") or {})}
         names |= {str(t).upper() for t in tickers or () if t}
+        names -= store.unquotable_tickers(conn) - {str(t).upper() for t in (snap.get("positions") or {})}
         need = sorted(t for t in names if quotes.snapshot_price(conn, t, now_dt)[0] is None)
     cache = {}
     for t in need:
@@ -545,6 +549,8 @@ def _size_orders(rows: dict, base: dict, orders: list, fund_from, *, cash_ticker
         if t not in rows:
             raise ProposalError(f"{t} is not in the book; propose add_company (from the owner's message it applies "
                                 "at once, and its buy card follows)")
+        if rows[t]["quotable"] == 0:
+            raise ProposalError(f"{t}: {UNQUOTABLE}")
         price, src = quote(t)
         held, v = held_of(t), value_of(t)
         key = given[0]
@@ -633,6 +639,8 @@ def _size_orders(rows: dict, base: dict, orders: list, fund_from, *, cash_ticker
         for f in names:
             if f in legs:
                 raise ProposalError(f"{f} already has an order here, so it cannot also pay for the buys")
+            if f in rows and rows[f]["quotable"] == 0:
+                raise ProposalError(f"{f}: {UNQUOTABLE}")
             if f not in rows or held_of(f) <= 0:
                 raise ProposalError(f"{f} is not a holding in the plan, so it cannot pay for the buys")
         pool = sum(value_of(f) for f in names)
@@ -935,6 +943,9 @@ def build_trade(led, conn, *, cfg: Config, tickers, origin: dict, fraction=None,
         r = rows[t]
         if t == cash_ticker:
             skipped.append({"ticker": t, "reason": "the cash sleeve is held as cash; it gets no leg"})
+            continue
+        if r["quotable"] == 0:
+            skipped.append({"ticker": t, "reason": UNQUOTABLE})
             continue
         price, qsrc = _leg_quote(conn, t, now_dt, yf_price_fn, snap_override)
         if price is None:
@@ -1382,6 +1393,11 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
     rows = book_rows(conn, goal["id"], statuses=("active", "exiting", "removed")) if goal else []
     by = {r["ticker"]: r for r in rows}
     out = {"kind": kind}
+
+    def price_trigger(t):
+        if t in by and by[t]["quotable"] == 0:
+            raise ProposalError(f"{t}: {UNQUOTABLE}, so a price level would never fire")
+
     if kind == "cancel_order":
         from lib.desk import brokerq
         oid = str(change.get("order_id") or "").strip()
@@ -1416,6 +1432,8 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
         price = _number(entry.get("price"))
         if mode == "at_or_below" and (price is None or price <= 0):
             raise ProposalError("entry at_or_below needs a price")
+        if mode == "at_or_below":
+            price_trigger(t)
         funding = list(change.get("funding") or [])
         new_rows = [dict(r) for r in rows if r["ticker"] != t]
         new_rows = _apply_weights(new_rows, funding)
@@ -1441,6 +1459,8 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
         price = _number(ex.get("price"))
         if mode == "at_or_above" and (price is None or price <= 0):
             raise ProposalError("exit at_or_above needs a price")
+        if mode == "at_or_above":
+            price_trigger(t)
         redistribute = list(change.get("redistribute") or [])
         new_rows = [dict(r) for r in rows if r["ticker"] != t]
         new_rows = _apply_weights(new_rows, redistribute)
@@ -1498,6 +1518,8 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
             price = _number(given)
             if given not in (None, "") and (price is None or price <= 0):
                 raise ProposalError(f"{k} is a price above 0")
+            if price is not None:
+                price_trigger(t)
             levels[k] = price if price is not None else fv.get(k)
         out.update(ticker=t, premise_link=str(change["premise_link"]), summary=str(change["summary"]),
                    drivers=list(change.get("drivers") or []), falsifiers=list(change.get("falsifiers") or []),
@@ -1643,12 +1665,15 @@ def change_preview(conn, cfg: Config, norm: dict, *, now_dt=None, yf_price_fn=No
         bb = norm.get("buy_below")
         if row is None or bb is None:
             return ""
+        if row["quotable"] == 0:
+            return ""
         price, _ = quotes.price_for(conn, norm["ticker"], now_dt, yf_price_fn)
         if price is None or price > float(bb):
             return ""
         weights[norm["ticker"]] = float(row["target_weight"] or 0)
+    unquotable = store.unquotable_tickers(conn)
     for t in tickers:
-        if t == cfg.risk.cash_sleeve_ticker:
+        if t == cfg.risk.cash_sleeve_ticker or t in unquotable:
             continue
         gap = weights.get(t, 0.0) / 100.0 * dep - base["values"].get(t, 0.0)
         if abs(gap) < 1:
@@ -1739,7 +1764,8 @@ def _apply_plan(led, conn, cfg: Config, norm: dict, pid: int, now: str, *, trigg
         t = norm["ticker"]
         led.upsert_target_holding(goal_id=gid, sleeve=norm.get("sleeve"), ticker=t,
                                   target_weight=norm["target_weight"], band=norm["band"],
-                                  status="active", book=goal.get("active_book"), quotable=True,
+                                  status="active", book=goal.get("active_book"),
+                                  quotable=(rows.get(t) or {}).get("quotable") != 0,
                                   proxy_ticker=None, updated_at=now,
                                   entry_price_max=norm["entry"]["price"] if norm["entry"]["mode"] == "at_or_below" else None,
                                   conn=conn)
@@ -1971,7 +1997,7 @@ def build_follow_up(led, conn, cfg: Config, change_proposal: dict, *, now_dt=Non
     if norm["kind"] == "set_thesis":
         snap = latest_snapshot(conn)
         bb = norm.get("buy_below")
-        if snap is None or bb is None:
+        if snap is None or bb is None or norm["ticker"] in store.unquotable_tickers(conn):
             return {"none": True}
         price, _ = quotes.price_for(conn, norm["ticker"], now_dt, yf_price_fn or quotes.yf_last_price)
         if price is None or price > float(bb):

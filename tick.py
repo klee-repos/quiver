@@ -285,13 +285,14 @@ def _book_tickers() -> list:
     rows = led.active_target_portfolio(goal["id"], statuses=("active",)) if goal else []
     if rows:
         return sorted({str(r["ticker"]).upper() for r in rows
-                       if r.get("ticker") and str(r["ticker"]).upper() not in ("CASH", "USD")})
+                       if r.get("ticker") and str(r["ticker"]).upper() not in ("CASH", "USD")
+                       and r.get("quotable") != 0})
     cfg = load_config(CONFIG_PATH)
     if cfg.strategy is None:
         return []
     book = cfg.strategy.book(cfg.strategy.default_book)
     return sorted({str(h.ticker).upper() for h in book.holdings
-                   if str(h.ticker).upper() not in ("CASH", "USD")})
+                   if str(h.ticker).upper() not in ("CASH", "USD") and h.quotable})
 
 
 def cmd_factors_fetch(args) -> dict:

@@ -80,11 +80,13 @@ def _items(payload) -> list:
 # --- 1. ingest -----------------------------------------------------------------------
 
 def news_tickers(conn) -> list:
-    """The names the sweep fetches: every ``holding`` and ``watch`` company that is not cash."""
+    """The names the sweep fetches: every ``holding`` and ``watch`` company that is not cash.
+    A name the broker cannot quote is left out: its symbol's news is another security's."""
     rows = conn.execute(
         "SELECT ticker FROM companies WHERE status IN ('holding','watch') AND kind != 'cash' "
         "ORDER BY ticker").fetchall()
-    return [r[0] for r in rows]
+    skip = store.unquotable_tickers(conn)
+    return [r[0] for r in rows if r[0] not in skip]
 
 
 def ingest(conn, tickers=None, *, now, fetch_fn=None, limit: Optional[int] = None) -> int:

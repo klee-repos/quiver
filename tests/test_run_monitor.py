@@ -734,10 +734,28 @@ def case_path_unit(r: Results):
     with_root(et("2026-10-28 09:00"), body)
 
 
+def case_drift_unquotable(r: Results):
+    """A name marked quotable: false is outside no band: the broker cannot trade it."""
+    def seq(h: Harness):
+        with h.led.connect() as conn:
+            conn.execute("UPDATE target_portfolio SET quotable=0 WHERE ticker='CEG'")
+        # ANET 17.6% of 25%, CEG 0% of 15%: both are outside their bands.
+        snapshot(h.root, at=store.iso(et("2026-10-28 16:45")), positions={"ANET": 2, "SGOV": 11})
+        h.run(et("2026-10-28 17:40"), snap_on_wait=False)
+        legs = [l["ticker"] for p in h.drift_proposals() for l in json.loads(p["payload_json"])["legs"]]
+        named = h.q("SELECT detail_json FROM events WHERE type='drift'")
+        r.ok("drift_unquotable: the other names still drift", bool(legs), legs)
+        r.ok("drift_unquotable: it is on no card and in no drift event",
+             "CEG" not in legs and all("CEG" not in json.loads(e["detail_json"])["tickers"] for e in named),
+             (legs, named))
+
+    with_root(et("2026-10-28 09:00"), seq)
+
+
 def main() -> int:
     r = Results("run-monitor")
     for case in (case_order, case_isolation, case_snapshot, case_once_a_day, case_misc, case_path_unit,
-                 case_drift_in_flight):
+                 case_drift_in_flight, case_drift_unquotable):
         try:
             case(r)
         except Exception as e:  # noqa: BLE001 — a crashed case is one failure, the rest still run

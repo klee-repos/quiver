@@ -62,7 +62,8 @@ def check_levels(conn, *, now_dt, yf_price_fn) -> dict:
     now = store.iso(now_dt)
     day = now_dt.astimezone(market.ET).strftime("%Y-%m-%d")
     fired, rearmed, no_quote = [], [], []
-    rows = get_levels(conn)
+    unquotable = store.unquotable_tickers(conn)
+    rows = [r for r in get_levels(conn) if r["ticker"] not in unquotable]
     # Price every ticker first (a yfinance call is slow), then write: no write lock is held
     # during a network call.
     priced = {}

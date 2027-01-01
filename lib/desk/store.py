@@ -561,6 +561,15 @@ def touch_trigger(root, name: str, now: Optional[str] = None) -> None:
 
 # --- companies and SEC entity map --------------------------------------------------
 
+def unquotable_tickers(conn) -> set:
+    """The names of the active book that the broker cannot quote (``quotable: false``, spot
+    crypto). Nothing prices or orders one: a quote for the bare symbol may be for a
+    different security."""
+    return {str(r[0]).upper() for r in conn.execute(
+        "SELECT ticker FROM target_portfolio WHERE quotable=0 AND goal_id="
+        "(SELECT id FROM strategy_goal WHERE status='active' ORDER BY id DESC LIMIT 1)")}
+
+
 def get_company(conn, ticker: str) -> Optional[dict]:
     row = conn.execute("SELECT * FROM companies WHERE ticker=?", (str(ticker).upper(),)).fetchone()
     return dict(row) if row else None

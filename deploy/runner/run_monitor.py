@@ -232,7 +232,7 @@ class Monitor:
             dep = base["deployable"]
             for r in rows:
                 t = r["ticker"]
-                if t == cash:
+                if t == cash or r["quotable"] == 0:     # a name the broker cannot quote gets no order
                     continue
                 w = float(r["target_weight"] or 0)
                 band = portfolio.resolve_band_pct(float(r.get("band") or 0), w, self.cfg.risk.rebalance_drift_band_pct)

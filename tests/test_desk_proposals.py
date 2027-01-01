@@ -32,7 +32,7 @@ from desk_fakes import (TEST_BOOK, FakeClock, FakeConn, FakePrices, FakeResolver
                         SecFixtures, fx, fx_bytes, rh_snap_file, seams, seed_desk, snapshot, temp_root)
 
 from lib import market, notify, sizing
-from lib.desk import (agent, approvals, documents, events, execution, findings, levels, news,
+from lib.desk import (agent, approvals, brief, documents, events, execution, findings, levels, news,
                       outbox, proposals, store, tools)
 from lib.desk import settings as desk_settings
 from lib.desk.proposals import ProposalError
@@ -1488,11 +1488,69 @@ def case_unreadable_weights():
         r.eq("weights: an unreadable weight or band is refused", taken, [])
 
 
+def case_unquotable():
+    """A name the plan marks quotable: false (the broker cannot price it) is never quoted or traded.
+    CEG stands in for spot crypto: held at 0 with a 15% planned share."""
+    class NoCEG(FakePrices):
+        asked = []
+
+        def __call__(self, t):
+            self.asked.append(t)
+            return super().__call__(t)
+
+    with case() as c:
+        c.snap(positions={"ANET": 2, "SGOV": 11}, quotes={"ANET": 150.0, "SGOV": 100.0})
+        with c.led.connect() as conn:
+            conn.execute("UPDATE target_portfolio SET quotable=0 WHERE ticker='CEG'")
+        px = NoCEG({"ANET": 150.0, "CEG": 300.0})
+        b = owner_trade(c, ["ANET", "CEG"], yf_price_fn=px)
+        r.eq("unquotable: the other name still gets its leg", [l["ticker"] for l in b["legs"]], ["ANET"])
+        r.eq("unquotable: the card says why it has none", [s for s in b["skipped"] if s["ticker"] == "CEG"],
+             [{"ticker": "CEG", "reason": "the broker cannot quote it (quotable: false)"}])
+        e = refusal(lambda: drift_trade(c, ["CEG"], yf_price_fn=px))
+        r.ok("unquotable: a drift of it alone makes no card", e is not None and "quotable: false" in e, e)
+        for label, orders, fund in (("a buy", [{"ticker": "CEG", "buy_dollars": 50}], None),
+                                    ("a limit order", [{"ticker": "CEG", "buy_shares": 1, "type": "limit",
+                                                        "limit_price": 300}], None),
+                                    ("paying with it", [{"ticker": "ANET", "buy_dollars": 50}], ["CEG"])):
+            e = refusal(lambda: sized(c, orders, fund_from=fund, yf_price_fn=px))
+            r.ok(f"unquotable: {label} is refused", e is not None and "quotable: false" in e, e)
+        proposals.prefetch_prices(c.led, now_dt=c.now_dt() if hasattr(c, "now_dt") else None, yf_price_fn=px)
+        r.ok("unquotable: no price is ever asked for it", "CEG" not in px.asked, px.asked)
+        tickers = execution.snapshot_prepare(c.led, c.cfg)["tickers"]
+        r.ok("unquotable: the snapshot does not ask the broker to quote it", "CEG" not in tickers and "ANET" in tickers,
+             tickers)
+        with c.led.connect() as conn:
+            levels.upsert_level(conn, "CEG", "buy_below", 400.0, c.now(), armed=1)
+            out = levels.check_levels(conn, now_dt=store.require_ts(c.now()), yf_price_fn=px)
+        r.eq("unquotable: no price level fires from another symbol's quote", (out["events"], "CEG" in px.asked),
+             ([], False))
+        with c.led.connect() as conn:
+            rows = proposals.book_rows(conn, proposals.active_goal(conn)["id"])
+        r.eq("unquotable: its planned share stays in cash (SGOV 60 + CEG 15)",
+             desk_settings.cash_floor_pct({"cash_floor_pct": None}, rows, "SGOV"), 75.0)
+        r.eq("unquotable: a set cash floor stays the floor",
+             desk_settings.cash_floor_pct({"cash_floor_pct": 5.0}, rows, "SGOV"), 5.0)
+        with c.led.connect() as conn:
+            conn.execute("UPDATE companies SET status='holding', kind='company' WHERE ticker='CEG'")
+            names = news.news_tickers(conn)
+            model = brief.build_model(conn, day="2026-10-28", now_dt=store.require_ts(c.now()),
+                                      earnings_fn=lambda t: "2026-10-29")
+        r.ok("unquotable: no news is fetched for the bare symbol", "CEG" not in names and "ANET" in names, names)
+        r.eq("unquotable: the brief takes no earnings date from it", [e["ticker"] for e in model["earnings"]], ["ANET"])
+        import tick
+        from unittest import mock
+        with mock.patch.object(tick, "LEDGER_DB", c.root.db):
+            r.ok("unquotable: the price history for the beta is not fetched",
+                 "CEG" not in tick._book_tickers() and "ANET" in tick._book_tickers(), tick._book_tickers())
+
+
 CASES = [case_refuse, case_buy, case_sell, case_entry_max, case_order_scale, case_reserve, case_origin_event,
          case_anti_flip, case_origin_owner, case_supersede, case_expiry, case_card, case_drift, case_quote_source,
          case_verdict_table, case_desk_news, case_owner_quote, case_leg_end, case_requote_copy, case_owner_sized,
          case_owner_sized_requote, case_order_types, case_target_skips,
-         case_styled_target, case_unreadable_amounts, case_unreadable_weights]
+         case_styled_target, case_unreadable_amounts, case_unreadable_weights,
+         case_unquotable]
 
 if __name__ == "__main__":
     for fn in CASES:

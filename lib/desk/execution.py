@@ -1014,9 +1014,10 @@ def snapshot_prepare(led, cfg: Config) -> dict:
         tickers = set(universe.tradable_universe(
             [r for r in rows if r["status"] == "active"], cash_sleeve_ticker=None) if rows else [])
         tickers |= {r["ticker"] for r in rows}
-        snap = proposals.latest_snapshot(conn)
-        tickers |= set((snap or {}).get("positions", {}).keys())
         tickers |= {r[0] for r in conn.execute("SELECT ticker FROM companies WHERE status='watch'")}
+        tickers -= store.unquotable_tickers(conn)
+        snap = proposals.latest_snapshot(conn)
+        tickers |= set((snap or {}).get("positions", {}).keys())     # a held name is always quoted
         legs = [dict(r) for r in conn.execute(
             "SELECT ref_id, ticker, side, state, proposal_id, submitted_at FROM orders WHERE proposal_id IS NOT NULL "
             "AND state IN ('placing','placed','partially_filled') ORDER BY submitted_at").fetchall()]

@@ -1124,7 +1124,31 @@ def case_follow_up_says_why():
              and "no cash to spend" in res["messages"][0] and "$1,170.00" in res["messages"][0], res["messages"])
 
 
-CASES = [case_add, case_drop, case_weights_risk, case_premise, case_thesis, case_ladder, case_resume, case_revalidate, case_log,
+def case_unquotable_changes():
+    """A name marked quotable: false gets no price trigger, no buy line on a card, and stays
+    unquotable when it leaves the plan and comes back. CEG stands in for spot crypto."""
+    sg = lambda w: [{"ticker": "SGOV", "target_weight": w}]  # noqa: E731
+    why = "quotable: false"
+    with case() as c:
+        c.snap()
+        with c.led.connect() as conn:
+            conn.execute("UPDATE target_portfolio SET quotable=0 WHERE ticker='CEG'")
+        e = refusal(lambda: propose(c, {"kind": "drop_company", "ticker": "CEG",
+                                        "exit": {"mode": "at_or_above", "price": 400}, "redistribute": sg(75)}))
+        r.ok("unquotable: no exit at a price", e is not None and why in e, e)
+        built = propose(c, weights(("CEG", 20), ("SGOV", 55)))
+        card = c.prop(built["proposal_id"])["payload_json"]
+        r.ok("unquotable: a weight change promises no buy of it", "of CEG" not in card, card)
+        confirm(c, {"kind": "drop_company", "ticker": "CEG", "exit": {"mode": "now"}, "redistribute": sg(75)})
+        e = refusal(lambda: propose(c, add("CEG", 15, sg(60), entry={"mode": "at_or_below", "price": 200})))
+        r.ok("unquotable: no entry at a price", e is not None and why in e, e)
+        pid, res = confirm(c, add("CEG", 15, sg(60)))
+        row = c.one("SELECT status, quotable FROM target_portfolio WHERE goal_id=? AND ticker='CEG'", (c.gid(),))
+        r.eq("unquotable: adding it back keeps the mark", row, {"status": "active", "quotable": 0})
+        r.eq("unquotable: adding it back builds no trade", res.get("cards"), [])
+
+
+CASES = [case_add, case_unquotable_changes, case_drop, case_weights_risk, case_premise, case_thesis, case_ladder, case_resume, case_revalidate, case_log,
          case_follow_up, case_supersede_on_change, case_preview, case_one_open_card, case_plain_card,
          case_owner_chat, case_follow_up_says_why]
 

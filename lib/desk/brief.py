@@ -141,7 +141,8 @@ def build_model(conn, *, day: str, now_dt, goal_progress: Optional[dict] = None,
     earn = []
     names = [r[0] for r in conn.execute("SELECT ticker FROM companies WHERE status IN ('holding','watch') "
                                         "AND kind='company' ORDER BY ticker").fetchall()]
-    for t in names:
+    skip = store.unquotable_tickers(conn)     # that symbol's earnings are another security's
+    for t in [n for n in names if n not in skip]:
         d = None
         if earnings_fn is not None:
             try:
