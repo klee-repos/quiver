@@ -449,44 +449,46 @@ def handle_words(led, cfg: Config, *, chat_id, owner_message_id, from_id, owner_
                     return None
     pid = target["id"]
     card_mid = target["tg_message_id"]
-    if intent == "reject":
-        if target["state"] == "approved":
-            res = _cancel_held(led, target, from_id, now)
-            if res is None:
-                res = _result("Too late to cancel: it is going to Robinhood now.", proposal_id=pid)
-        elif now_dt >= store.parse_ts(target["expires_at"]):
-            with led.transaction() as conn:
-                proposals.end_pending(conn, pid, "expired", now)
-            res = _result("Expired", label="Expired", proposal_id=pid,
-                          messages=[f"#{pid} expired before your reply, so nothing changed."])
-        else:
-            res = _reject(led, target, from_id, now)
-            if res.get("ok"):
-                res["messages"] = [f"Rejected #{pid}. Nothing was sent."]
+    if intent == "reject" and target["state"] == "approved":
+        res = _cancel_held(led, target, from_id, now)
+        if res is None:
+            res = _result("Too late to cancel: it is going to Robinhood now.", proposal_id=pid)
+    elif now_dt >= store.parse_ts(target["expires_at"]):
+        with led.transaction() as conn:
+            proposals.end_pending(conn, pid, "expired", now)
+        tail = ", so nothing changed." if intent == "reject" else ". Ask me for fresh numbers."
+        res = _result("Expired", label="Expired", proposal_id=pid,
+                      messages=[f"#{pid} expired before your reply{tail}"])
+    elif intent == "reject":
+        res = _reject(led, target, from_id, now)
+        if res.get("ok"):
+            res["messages"] = [f"Rejected #{pid}. Nothing was sent."]
     else:
-        if now_dt >= store.parse_ts(target["expires_at"]):
-            with led.transaction() as conn:
-                proposals.end_pending(conn, pid, "expired", now)
-            res = _result("Expired", label="Expired", proposal_id=pid,
-                          messages=[f"#{pid} expired before your reply. Ask me for fresh numbers."])
-        elif target["kind"] == "trade":
-            held = market.held_send_et(now_dt)
-            why = trade_gate(led, cfg, target, now_dt, held)
-            if why:
-                res = _result(why, proposal_id=pid, messages=[why])
-            else:
-                res = _approve_trade(led, cfg, target, from_id, now, now_dt=now_dt, held=held)
-                if res.get("ok") and not held:
-                    res["messages"] = [f"Approved #{pid}. Sending it now."]
-        else:
-            res = _confirm_change(led, cfg, target, from_id, now_dt, yf_price_fn)
-            if res.get("ok") and not res.get("messages"):
-                res["messages"] = [f"Done, #{pid} is applied."]
-        if not res.get("ok") and not res.get("messages"):
-            # Already decided, replaced or failed: say so in words, since no popup shows.
-            res["messages"] = [f"#{pid}: {res.get('answer')}."]
+        res = _say_yes(led, cfg, target, from_id, now_dt, yf_price_fn)
     res["card_message_id"] = card_mid
     res["by_words"] = True
     res["intent"] = intent
     res["pure"] = said["only_decision"]
+    return res
+
+
+def _say_yes(led, cfg: Config, card: dict, from_id, now_dt, yf_price_fn) -> dict:
+    """A typed yes on a pending card that has not expired: approve the trade or confirm the
+    change. The answer is always in words."""
+    pid = card["id"]
+    if card["kind"] == "trade":
+        held = market.held_send_et(now_dt)
+        why = trade_gate(led, cfg, card, now_dt, held)
+        if why:
+            return _result(why, proposal_id=pid, messages=[why])
+        res = _approve_trade(led, cfg, card, from_id, store.iso(now_dt), now_dt=now_dt, held=held)
+        if res.get("ok") and not held:
+            res["messages"] = [f"Approved #{pid}. Sending it now."]
+    else:
+        res = _confirm_change(led, cfg, card, from_id, now_dt, yf_price_fn)
+        if res.get("ok") and not res.get("messages"):
+            res["messages"] = [f"Done, #{pid} is applied."]
+    if not res.get("ok") and not res.get("messages"):
+        # Already decided, replaced or failed: say so in words, since no popup shows.
+        res["messages"] = [f"#{pid}: {res.get('answer')}."]
     return res
