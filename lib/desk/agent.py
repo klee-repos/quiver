@@ -176,8 +176,12 @@ def make_hook(allowed: frozenset, root: str):
     return hook
 
 
-def _base_env() -> dict:
-    return {"CLAUDE_CONFIG_DIR": DESK_CONFIG_DIR, "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false"}
+def child_env(runtime: Runtime) -> dict:
+    """The env that each desk `claude` child gets on top of the scrubbed env."""
+    env = {"CLAUDE_CONFIG_DIR": DESK_CONFIG_DIR, "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false"}
+    if runtime.config_dir and runtime.config_dir != DESK_CONFIG_DIR and not runtime.config_dir.endswith("claude-config"):
+        env["CLAUDE_CONFIG_DIR"] = runtime.config_dir
+    return env
 
 
 def role_options(runtime: Runtime, *, role: str, server, tool_names: list, system_prompt: str,
@@ -186,9 +190,7 @@ def role_options(runtime: Runtime, *, role: str, server, tool_names: list, syste
     ``builtins`` are the Claude Code tools the role gets; the reflect job gets none."""
     from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
     allowed = frozenset([f"mcp__desk__{n}" for n in tool_names] + list(builtins))
-    env = _base_env()
-    if runtime.config_dir and runtime.config_dir != DESK_CONFIG_DIR and not runtime.config_dir.endswith("claude-config"):
-        env["CLAUDE_CONFIG_DIR"] = runtime.config_dir
+    env = child_env(runtime)
     kw = dict(system_prompt=system_prompt, tools=list(builtins), mcp_servers={"desk": server},
               strict_mcp_config=True, allowed_tools=sorted(allowed), permission_mode="bypassPermissions",
               hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[make_hook(allowed, runtime.root)])]},
@@ -204,9 +206,7 @@ def small_job_options(runtime: Runtime, *, system_prompt: str, model: Optional[s
     """The news classifier, the quick reaction and the reader of typed replies: no tools, no
     MCP server, one turn, no session persistence, and the same hook with an empty allowlist."""
     from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
-    env = _base_env()
-    if runtime.config_dir and runtime.config_dir != DESK_CONFIG_DIR and not runtime.config_dir.endswith("claude-config"):
-        env["CLAUDE_CONFIG_DIR"] = runtime.config_dir
+    env = child_env(runtime)
     kw = dict(system_prompt=system_prompt, tools=[], allowed_tools=[], strict_mcp_config=True,
               setting_sources=[], max_turns=1, env=env, model=model or runtime.classifier_model, cwd=runtime.root,
               permission_mode="bypassPermissions", extra_args={"no-session-persistence": None},

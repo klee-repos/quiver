@@ -847,13 +847,9 @@ class DeskTools(Toolbox):
 # --- the builder (run and ask) -----------------------------------------------------------
 
 def child_env(runtime) -> dict:
-    """The env that each `claude` child gets on top of the scrubbed env."""
+    """``agent.child_env``: the chat library's `claude` children get the desk's env."""
     from lib.desk import agent
-    env = {"CLAUDE_CONFIG_DIR": agent.DESK_CONFIG_DIR, "DISABLE_AUTOUPDATER": "1", "ENABLE_TOOL_SEARCH": "false"}
-    if runtime.config_dir and runtime.config_dir != agent.DESK_CONFIG_DIR and \
-            not runtime.config_dir.endswith("claude-config"):
-        env["CLAUDE_CONFIG_DIR"] = runtime.config_dir
-    return env
+    return agent.child_env(runtime)
 
 
 class _Sink:
