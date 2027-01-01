@@ -141,7 +141,11 @@ class Monitor:
             and now_et >= self.last_close
         if not (self.open or recent_close):
             return "not needed"
-        cutoff = store.iso(self.now - SNAPSHOT_FRESH)
+        since = self.now - SNAPSHOT_FRESH
+        if recent_close and not self.post_close_snapshot():
+            # The daily steps need a snapshot from after the close: an earlier job gives none.
+            since = max(since, self.last_close)
+        cutoff = store.iso(since)
         with self.led.connect() as conn:
             fresh = conn.execute("SELECT 1 FROM broker_jobs WHERE kind='snapshot' AND created_at >= ? LIMIT 1",
                                  (cutoff,)).fetchone()

@@ -438,6 +438,21 @@ def case_snapshot(r: Results):
 
     with_root(et("2026-10-28 09:00"), at46)
 
+    def job_before_close(h: Harness):
+        # The desk refreshed the portfolio at 15:55 ET: that job is under 50 minutes old at
+        # 16:40, but its snapshot is from before the close, so the daily steps need a new one.
+        day = "2026-10-28"
+        with h.led.connect() as c:
+            store.enqueue_snapshot_job(c, requested_by="desk", now=store.iso(et("2026-10-28 15:55")))
+            c.execute("UPDATE broker_jobs SET status='done'")
+        snapshot(h.root, at=store.iso(et("2026-10-28 15:56")))
+        h.clear_trig("broker")
+        h.run(et("2026-10-28 16:40"), snap_on_wait=True)
+        r.eq("snapshot: a job from before the close -> a new job after it", len(_snap_jobs(h)), 2)
+        r.eq("snapshot: the drift check, the brief and the after-close steps run", _done(h, day), (1, True, 1))
+
+    with_root(et("2026-10-28 09:00"), job_before_close)
+
     def closed_levels(h: Harness):
         with h.led.connect() as c:
             levels.upsert_level(c, "ANET", "buy_below", 200.0, store.now_iso())
