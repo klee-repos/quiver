@@ -566,6 +566,14 @@ def get_company(conn, ticker: str) -> Optional[dict]:
     return dict(row) if row else None
 
 
+def filings_cik(conn, ticker: str) -> Optional[str]:
+    """The CIK whose filings are ``ticker``'s, shared by its share classes (GOOG, GOOGL).
+    None for a fund of a trust, a cash line or a name not loaded."""
+    row = conn.execute("SELECT cik FROM companies WHERE ticker=? AND kind NOT IN ('etf','cash')",
+                       (str(ticker).upper(),)).fetchone()
+    return row[0] if row else None
+
+
 def upsert_company(conn, *, ticker, kind, status, now, name=None, cik=None, series_id=None,
                    sleeve=None, status_reason=None) -> None:
     """Insert a company, or update its facts. An existing row keeps its status: only the
@@ -776,7 +784,11 @@ def search(conn, query: str, *, ticker: Optional[str] = None, kinds: Optional[It
         if ticker and kind == "chat":
             continue
         where, args = [f"{fts} MATCH ?"], [match]
-        if ticker:
+        if ticker and kind == "document":
+            # A filing's text is stored under one share class and is the others' too.
+            where.append("(d.ticker = ? OR d.accession IN (SELECT accession FROM filings WHERE cik = ?))")
+            args += [str(ticker).upper(), filings_cik(conn, ticker)]
+        elif ticker:
             where.append("d.ticker = ?")
             args.append(str(ticker).upper())
         if since:

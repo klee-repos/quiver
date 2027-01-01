@@ -307,8 +307,9 @@ def t_list_filings(ctx: ToolContext, args: dict) -> dict:
     t = _ticker(args.get("ticker"))
     limit = _limit(args.get("limit"), 20, 40)
     forms = [str(f).upper() for f in (args.get("forms") or [])]
-    sql = "SELECT accession, form, filed_date, report_date, items, tier, ingested_at, ingest_error FROM filings WHERE ticker=?"
-    params = [t]
+    sql = ("SELECT accession, form, filed_date, report_date, items, tier, ingested_at, ingest_error FROM filings "
+           "WHERE (ticker=? OR cik=?)")      # a share class shows the filings stored under the others
+    params = []
     if forms:
         sql += " AND form IN (%s)" % ",".join("?" for _ in forms)
         params += forms
@@ -318,6 +319,7 @@ def t_list_filings(ctx: ToolContext, args: dict) -> dict:
     sql += " ORDER BY filed_date DESC, accession DESC LIMIT ?"
     params.append(limit)
     with ctx.conn() as c:
+        params = [t, store.filings_cik(c, t), *params]
         return {"filings": [dict(r) for r in c.execute(sql, params).fetchall()]}
 
 
@@ -421,8 +423,9 @@ def t_get_transcript(ctx: ToolContext, args: dict) -> dict:
             return {"ticker": t, "quarter": row[0], "document_id": row[1]}
         comp = store.get_company(c, t)
         if not q:
-            er = c.execute("SELECT report_date, filed_date FROM filings WHERE ticker=? AND form='8-K' AND items LIKE '%2.02%' "
-                           "ORDER BY filed_date DESC LIMIT 1", (t,)).fetchone()
+            er = c.execute("SELECT report_date, filed_date FROM filings WHERE (ticker=? OR cik=?) AND form='8-K' "
+                           "AND items LIKE '%2.02%' ORDER BY filed_date DESC LIMIT 1",
+                           (t, store.filings_cik(c, t))).fetchone()
             if er is None or comp is None:
                 raise ToolError(f"no earnings release on file for {t}; give a quarter like 2026Q2")
             qs = transcripts.quarter_for(c, cik=comp["cik"], report_date=er[0] or er[1])

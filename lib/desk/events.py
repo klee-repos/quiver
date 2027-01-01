@@ -95,6 +95,7 @@ LOOKTHROUGH_PCT = 5.0
 # companyfacts carries the facts of periodic reports only; an earnings 8-K (isXBRL=1 for its
 # cover page) never appears there, so waiting for it would end in a false ingest_error.
 XBRL_FORMS = ("10-K", "10-Q", "20-F", "40-F")
+SWEPT_STATUSES = ("holding", "watch", "candidate")
 
 
 class Seams:
@@ -190,10 +191,25 @@ def held_etf_weights(conn, ticker: str) -> list:
     return out
 
 
+def _stored(conn, cik) -> set:
+    """The accessions stored for a company, under whichever of its tickers."""
+    return {r[0] for r in conn.execute("SELECT accession FROM filings WHERE cik=?", (edgar.cik10(cik),))}
+
+
+def _followed(conn, cik) -> bool:
+    """Whether the sweep already follows this company, under any of its tickers."""
+    marks = ",".join("?" for _ in SWEPT_STATUSES)
+    return any(_stored(conn, cik) for _ in conn.execute(
+        f"SELECT 1 FROM companies WHERE cik=? AND kind NOT IN ('etf','cash') AND status IN ({marks}) LIMIT 1",
+        (cik, *SWEPT_STATUSES)))
+
+
 def load_company(led, ticker: str, *, settings: dict, seams: Seams, status: str = "candidate",
                  status_reason: str | None = None, sleeve: str | None = None, depth: int = 0) -> dict:
-    """Ingest a company or fund. Every existing filing is stored as ``baseline``, so
-    loading creates no event. Returns a summary; an unknown ticker raises
+    """Ingest a company or fund. Loading creates no event: a company the sweep does not
+    follow yet has every existing filing stored as ``baseline``. For one it follows (this
+    ticker or another share class) loading stores no filing row, so what is new still gets
+    its event from the sweep. Returns a summary; an unknown ticker raises
     ``edgar.UnknownTicker``."""
     ticker = str(ticker).upper().strip()
     client = seams.client
@@ -201,6 +217,7 @@ def load_company(led, ticker: str, *, settings: dict, seams: Seams, status: str 
     with led.connect() as conn:
         ent = edgar.resolve(conn, ticker)
         existing = store.get_company(conn, ticker)
+        followed = bool(ent.get("cik")) and _followed(conn, ent["cik"])    # before this ticker is added
         store.upsert_company(conn, ticker=ticker, kind=ent["kind"], status=status, now=now,
                              name=ent.get("title"), cik=ent.get("cik"), series_id=ent.get("series_id"),
                              sleeve=sleeve, status_reason=status_reason)
@@ -212,9 +229,13 @@ def load_company(led, ticker: str, *, settings: dict, seams: Seams, status: str 
         subs = client.get_json(edgar.submissions_url(cik))
         recent = edgar.recent_filings(subs)
         with led.connect() as conn:
-            for f in recent:
-                if edgar.insert_filing(conn, filing=f, cik=cik, ticker=ticker, tier="baseline", now=now):
-                    summary["filings"] += 1
+            if followed:
+                stored = _stored(conn, cik)
+                recent = [f for f in recent if f["accession"] in stored]
+            else:
+                for f in recent:
+                    if edgar.insert_filing(conn, filing=f, cik=cik, ticker=ticker, tier="baseline", now=now):
+                        summary["filings"] += 1
         annual = _pick(recent, ANNUAL_FORMS) or _pick(recent, IPO_FORMS)
         chosen = [annual] if annual else []
         q = _pick(recent, ("10-Q",), after=annual["filed_date"] if annual else "")
@@ -271,7 +292,9 @@ def load_company(led, ticker: str, *, settings: dict, seams: Seams, status: str 
                     log.warning("look-through %s/%s: %s", ticker, r["ticker"], e)
                     summary["lookthrough_errors"].append(f"{r['ticker']}: {type(e).__name__}: {e}")
     with led.connect() as conn:
-        summary["documents"] = conn.execute("SELECT COUNT(*) FROM documents WHERE ticker=?", (ticker,)).fetchone()[0]
+        summary["documents"] = conn.execute(
+            "SELECT COUNT(*) FROM documents WHERE ticker=? OR accession IN (SELECT accession FROM filings WHERE cik=?)",
+            (ticker, store.filings_cik(conn, ticker))).fetchone()[0]
         summary["status"] = (store.get_company(conn, ticker) or {}).get("status")
     return summary
 
@@ -282,9 +305,13 @@ def _is_lookthrough(conn, company: dict) -> bool:
     return bool(held_etf_weights(conn, company["ticker"])) and company.get("status") != "holding"
 
 
-def sweep(led, *, settings: dict, seams: Seams, statuses=("holding", "watch", "candidate")) -> dict:
+def sweep(led, *, settings: dict, seams: Seams, statuses=SWEPT_STATUSES) -> dict:
     """One EDGAR sweep: insert each new accession with its tier, ingest what
-    the tier asks, and create the filing, earnings and look-through events."""
+    the tier asks, and create the filing, earnings and look-through events.
+
+    Filings belong to a company (its CIK). Two share classes of one company (GOOG, GOOGL)
+    are swept once, and a new filing is stored and reported under the held one, else a
+    look-through one."""
     client = seams.client
     now = store.now_iso()
     out = {"companies": 0, "filings": 0, "events": [], "watch_filings": [], "errors": [], "nport": []}
@@ -293,7 +320,13 @@ def sweep(led, *, settings: dict, seams: Seams, statuses=("holding", "watch", "c
         companies = [dict(r) for r in conn.execute(
             f"SELECT * FROM companies WHERE status IN ({marks}) AND cik IS NOT NULL ORDER BY ticker",
             statuses).fetchall()]
+    filers = {}
     for comp in companies:
+        if comp["kind"] != "cash":
+            # A fund files under its trust's CIK, which other funds share: each is swept for itself.
+            filers.setdefault(comp["ticker"] if comp["kind"] == "etf" else edgar.cik10(comp["cik"]), []).append(comp)
+    for classes in filers.values():
+        comp = classes[0]
         ticker, cik, kind = comp["ticker"], comp["cik"], comp["kind"]
         if kind == "etf":
             if comp["status"] == "holding" and comp.get("series_id"):
@@ -309,9 +342,7 @@ def sweep(led, *, settings: dict, seams: Seams, statuses=("holding", "watch", "c
                 except ET.ParseError as e:   # SEC answered with something that is not XML
                     out["errors"].append(f"{ticker}: bad N-PORT XML: {e}")
             continue
-        if kind == "cash":
-            continue
-        out["companies"] += 1
+        out["companies"] += len(classes)
         try:
             subs = client.get_json(edgar.submissions_url(cik))
         except edgar.EdgarBlocked:
@@ -320,8 +351,11 @@ def sweep(led, *, settings: dict, seams: Seams, statuses=("holding", "watch", "c
             out["errors"].append(f"{ticker}: {e}")
             continue
         with led.connect() as conn:
-            known = {r[0] for r in conn.execute("SELECT accession FROM filings WHERE ticker=?", (ticker,))}
-            lookthrough = _is_lookthrough(conn, comp)
+            known = _stored(conn, cik)
+            looked = {c["ticker"] for c in classes if _is_lookthrough(conn, c)}
+        comp = min(classes, key=lambda c: (c["status"] != "holding", c["ticker"] not in looked, c["ticker"]))
+        ticker, kind = comp["ticker"], comp["kind"]
+        lookthrough = ticker in looked
         if not known:
             # First sight: a company with no filing rows (its load failed, or it came in by
             # another path). Record its filings as seen and make no event, so years of old
@@ -412,8 +446,14 @@ def _xbrl_after(led, client, *, cik, accession, ticker, settings, seams, kind) -
         else:
             pending.discard(f"{ticker}|{cik}|{accession}")
         store.set_state(conn, XBRL_PENDING_KEY, json.dumps(sorted(pending)))
-    if state == "ok" and kind == "company":
-        compute_company_metrics(led, ticker, cik=cik, settings=settings, seams=seams)
+    if state == "ok":
+        marks = ",".join("?" for _ in SWEPT_STATUSES)
+        with led.connect() as conn:
+            classes = [r[0] for r in conn.execute(
+                f"SELECT ticker FROM companies WHERE cik=? AND kind='company' AND status IN ({marks}) ORDER BY ticker",
+                (cik, *SWEPT_STATUSES))]
+        for name in dict.fromkeys(([ticker] if kind == "company" else []) + classes):
+            compute_company_metrics(led, name, cik=cik, settings=settings, seams=seams)
     return state
 
 

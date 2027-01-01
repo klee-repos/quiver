@@ -427,14 +427,15 @@ def exhibit_sections(client, cik, accession: str, form: str) -> list:
     return out
 
 
-def _previous_section(conn, *, ticker: str, form: str, key: str, filed_date: str, accession: str):
+def _previous_section(conn, *, form: str, key: str, filed_date: str, accession: str):
     """The text of ``key`` in the latest earlier ingested filing of the same form."""
     row = conn.execute(
         "SELECT d.text AS text, f.accession AS accession FROM filings f JOIN documents d "
         "ON d.accession = f.accession AND d.kind = 'filing_section' AND d.section_key = ? "
-        "WHERE f.ticker = ? AND f.form = ? AND f.filed_date < ? AND f.accession != ? "
+        "WHERE f.cik = (SELECT cik FROM filings WHERE accession = ?) "     # any share class of the company
+        "AND f.form = ? AND f.filed_date < ? AND f.accession != ? "
         "ORDER BY f.filed_date DESC, f.accession DESC LIMIT 1",
-        (key, str(ticker).upper(), form, filed_date, accession)).fetchone()
+        (key, accession, form, filed_date, accession)).fetchone()
     return (row["text"], row["accession"]) if row else (None, None)
 
 
@@ -485,8 +486,7 @@ def ingest_filing(conn, client, *, ticker: str, cik, accession: str, form: str,
     risk = RISK_KEYS.get(form)
     if risk and filed and f"{form}:{risk}" in texts:
         key = f"{form}:{risk}"
-        prev_text, prev_acc = _previous_section(conn, ticker=ticker, form=form, key=key,
-                                                filed_date=filed, accession=accession)
+        prev_text, prev_acc = _previous_section(conn, form=form, key=key, filed_date=filed, accession=accession)
         if prev_text is not None:
             added, removed = risk_diff(prev_text, texts[key])
             for suffix, sents in (("added", added), ("removed", removed)):

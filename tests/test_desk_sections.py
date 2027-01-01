@@ -305,16 +305,11 @@ def case_sweep_blocked():
 
 
 def case_sweep_blocked_shared_cik():
-    """A 403 leaves a row that the other ticker of a shared CIK (GOOG, GOOGL) stored."""
+    """A filing the other ticker of a shared CIK (GOOG, GOOGL) stored is the company's: the sweep
+    neither reads it again nor deletes its row, even when SEC blocks the next request."""
     from desk_fakes import seams, seed_desk
     from test_desk_events import Routes, anet_drop, settings_of
     from lib.desk import events
-
-    class Blocked(Routes):
-        def __call__(self, u, headers, timeout):
-            if u == edgar.companyfacts_url(ANET):
-                return (403, {}, b"blocked")
-            return super().__call__(u, headers, timeout)
 
     clock = FakeClock("2026-10-28T14:00:00Z").pin_market()
     try:
@@ -324,8 +319,10 @@ def case_sweep_blocked_shared_cik():
             with led.connect() as conn:
                 edgar.insert_filing(conn, filing=anet_filing(ACC_Q2), cik=ANET, ticker="ANET.B",
                                     tier="baseline", now=NOW)
-            r.raises("shared CIK: the blocked sweep raises", lambda: events.sweep(
-                led, settings=settings_of(root, led), seams=seams(opener=Blocked())), edgar.EdgarBlocked)
+            op = Routes()
+            events.sweep(led, settings=settings_of(root, led), seams=seams(opener=op))
+            url = edgar.archive_url(ANET, ACC_Q2, anet_filing(ACC_Q2)["primary_doc"])
+            r.ok("shared CIK: the stored filing is not read again", url not in op.calls, op.calls)
             with led.connect() as conn:
                 rows = [tuple(x) for x in conn.execute("SELECT ticker, tier FROM filings WHERE accession=?",
                                                        (ACC_Q2,))]

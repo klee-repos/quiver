@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_fakes import (REPO, TEST_BOOK, FakeClock, FakePrices, Results, SecFixtures, fx,  # noqa: E402
                         fx_bytes, seams, seed_desk, temp_root)
 
-from lib.desk import edgar, etf, events, store  # noqa: E402
+from lib.desk import edgar, etf, events, store, tools  # noqa: E402
 
 r = Results("desk-events")
 NOW = "2026-10-28T14:00:00Z"            # a Wednesday session, after every captured filing
@@ -710,7 +710,154 @@ def case_nport_other_error():
         clock.unpin()
 
 
-CASES = [case_dedup, case_holding, case_lookthrough, case_others, case_queue, case_queue_news_group,
+# --- share classes: two tickers with one CIK (GOOG, GOOGL) -------------------------------
+
+ANET_CIK = "0001596532"
+
+
+def add_share_class(led, ticker="ANE"):
+    """A second ticker of ANET's company, as the SEC ticker map lists a share class. "ANE"
+    sorts before "ANET", so a sweep by ticker would reach it first."""
+    with led.connect() as conn:
+        conn.execute("INSERT INTO sec_ticker_map (ticker, cik, series_id, title, source, fetched_at) "
+                     "VALUES (?,?,NULL,?,?,?)", (ticker, ANET_CIK, "Arista class B", "company_tickers", NOW))
+
+
+def load(root, led, ticker, *, drop=None, status="candidate"):
+    return events.load_company(led, ticker, settings=settings_of(root, led), seams=seams(opener=Routes(drop=drop)),
+                               status=status)
+
+
+def new_anet_events(led):
+    return sorted(q(led, "SELECT ticker, dedup_key FROM events WHERE dedup_key IN (?,?)",
+                    f"filing:{ANET_10Q}", f"filing:{ANET_8K}"))
+
+
+BOTH_EVENTS = [("ANET", f"filing:{ANET_8K}"), ("ANET", f"filing:{ANET_10Q}")]
+
+
+def metric_sources(led, ticker):
+    return one(led, "SELECT source_accession FROM metrics WHERE ticker=? ORDER BY as_of DESC LIMIT 1", ticker)
+
+
+def check_swept_for_the_holding(r, label, root, led, clock):
+    out, _ = run_sweep(root, led)
+    r.eq(f"{label}: the holding gets both events", new_anet_events(led), BOTH_EVENTS)
+    r.eq(f"{label}: the new filings back a trade (redecide)",
+         q(led, "SELECT tier FROM filings WHERE accession IN (?,?)", ANET_8K, ANET_10Q),
+         [("redecide",), ("redecide",)])
+    keys = section_keys(led, ANET_10Q)
+    r.ok(f"{label}: the 10-Q keeps its risk-factor diff", "10-Q:II-1A-added" in keys, keys)
+    r.eq(f"{label}: one new filing is counted once", out["filings"], 3)
+    r.eq(f"{label}: both share classes are computed from the new 10-Q",
+         (metric_sources(led, "ANE"), metric_sources(led, "ANET")), (ANET_10Q, ANET_10Q))
+    before = (q(led, "SELECT COUNT(*) FROM events"), q(led, "SELECT COUNT(*) FROM filings"))
+    for step in ("the next sweep", "the one after"):
+        clock.advance(3600)
+        again, op = run_sweep(root, led)
+        r.eq(f"{label}: {step} finds nothing new",
+             (again["filings"], again["events"], again["watch_filings"], again.get("baselined")), (0, [], [], None))
+        r.eq(f"{label}: {step} fetches no filing document", [u for u in op.calls if "/Archives/" in u], [])
+    r.eq(f"{label}: no event or filing row is added later",
+         (q(led, "SELECT COUNT(*) FROM events"), q(led, "SELECT COUNT(*) FROM filings")), before)
+
+
+def case_share_class_loaded_after_the_holding():
+    """The desk loads the other share class after new filings came in and before a sweep saw them."""
+    clock = FakeClock(NOW).pin_market()
+    try:
+        with temp_root() as root:
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            add_share_class(led)
+            load(root, led, "ANE")
+            clock.set("2026-10-28T14:10:00Z")
+            check_swept_for_the_holding(r, "sibling loaded later", root, led, clock)
+    finally:
+        clock.unpin()
+
+
+def case_share_class_stored_the_filings():
+    """The other share class was researched first, so the filing rows are stored under its ticker."""
+    clock = FakeClock(NOW).pin_market()
+    try:
+        with temp_root() as root:
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            add_share_class(led)
+            load(root, led, "ANE", drop=anet_drop())
+            with led.connect() as conn:
+                conn.execute("UPDATE filings SET ticker='ANE' WHERE ticker='ANET'")
+                conn.execute("UPDATE documents SET ticker='ANE' WHERE ticker='ANET'")
+            clock.set("2026-10-28T14:10:00Z")
+            check_swept_for_the_holding(r, "sibling holds the rows", root, led, clock)
+    finally:
+        clock.unpin()
+
+
+def case_share_class_lookups():
+    """Whichever ticker stored a filing, the desk finds it under either."""
+    clock = FakeClock(NOW).pin_market()
+    try:
+        with temp_root() as root:
+            seed_desk(root, opener=Routes())
+            led = root.led()
+            add_share_class(led)
+            out = load(root, led, "ANE")
+            r.eq("lookups: loading the other class adds no filing row", out["filings"], 0)
+            r.ok("lookups: the load counts the company's documents", out["documents"] > 0, out["documents"])
+            ctx = tools.ToolContext(role="desk", runtime=SimpleNamespace(root=str(root.path)),
+                                    secrets=SimpleNamespace(alpha_vantage_api_key=None), led=led, cfg=root.cfg())
+            mine = tools.t_list_filings(ctx, {"ticker": "ANET", "limit": 40})
+            theirs = tools.t_list_filings(ctx, {"ticker": "ANE", "limit": 40})
+            r.ok("lookups: list_filings shows the company's filings", len(mine["filings"]) == 40, mine)
+            r.eq("lookups: the same list under either ticker", theirs["filings"], mine["filings"])
+            with led.connect() as conn:
+                hit = lambda t: sorted(h["id"] for h in store.search(conn, "supply", ticker=t, kinds=["document"]))  # noqa: E731
+                r.ok("lookups: search finds the filing text", hit("ANET"), hit("ANET"))
+                r.eq("lookups: search finds it under either ticker", hit("ANE"), hit("ANET"))
+                r.eq("lookups: search under another company finds none of it", sorted(set(hit("CEG")) & set(hit("ANET"))), [])
+            got = tools.t_get_transcript(ctx, {"ticker": "ANE"})
+            r.ok("lookups: the other class finds the earnings release", got.get("ticker") == "ANE", got)
+    finally:
+        clock.unpin()
+
+
+def case_share_class_not_held():
+    """Neither class is held: one line for the close brief, and a look-through class gets its event."""
+    clock = FakeClock(NOW).pin_market()
+    try:
+        with temp_root() as root:
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            add_share_class(led)
+            load(root, led, "ANE")
+            with led.connect() as conn:
+                store.set_company_status(conn, "ANET", "watch", "owner asked to watch it", NOW)
+            clock.set("2026-10-28T14:10:00Z")
+            out, _ = run_sweep(root, led)
+            r.eq("not held: each new filing is listed once",
+                 sorted(x.split(" ", 1)[1] for x in out["watch_filings"] if x.split()[0] in ("ANE", "ANET")),
+                 ["10-Q", "8-K"])
+            r.eq("not held: no event", q(led, "SELECT dedup_key FROM events"), [])
+        with temp_root() as root:
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            add_share_class(led)
+            load(root, led, "ANE")
+            with led.connect() as conn:
+                store.set_company_status(conn, "ANET", "watch", "look-through: SOXX 8.5%", NOW)
+            clock.set("2026-10-28T14:20:00Z")
+            run_sweep(root, led)
+            r.eq("not held: the look-through class gets the one event",
+                 q(led, "SELECT ticker, type FROM events WHERE dedup_key=?", f"lookthrough:{ANET_10Q}"),
+                 [("ANET", "lookthrough")])
+    finally:
+        clock.unpin()
+
+
+CASES = [case_share_class_loaded_after_the_holding, case_share_class_stored_the_filings,
+         case_share_class_lookups, case_share_class_not_held, case_dedup, case_holding, case_lookthrough, case_others, case_queue, case_queue_news_group,
          case_companyfacts_down, case_corrupt_gzip,
          case_nport_not_xml, case_nport_other_error]
 
