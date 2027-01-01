@@ -194,6 +194,15 @@ def _charset(content_type: str) -> str:
     return "utf-8"
 
 
+def _decode(body: bytes, content_type: str) -> str:
+    """``body`` as text in the charset the server names. UTF-8 when Python has no text codec
+    of that name (``utf8mb4``, ``none``, ``binary``)."""
+    try:
+        return body.decode(_charset(content_type), "replace")
+    except LookupError:
+        return body.decode("utf-8", "replace")
+
+
 def _html_title(html: str) -> str:
     """The text of the first ``<title>`` element, or an empty string."""
     m = _TITLE.search(html[:200_000])
@@ -317,11 +326,11 @@ def fetch_url(url: str, *, resolver=None, connector=None, clock=None, max_bytes:
     if not body:
         text = ""
     elif is_html:
-        html = body.decode(_charset(content_type), "replace")
+        html = _decode(body, content_type)
         text = html_text(html)
         title = _html_title(html)
     else:
-        text = body.decode(_charset(content_type), "replace")
+        text = _decode(body, content_type)
     return {"final_url": current, "status": int(status), "content_type": content_type,
             "text": text, "title": title}
 

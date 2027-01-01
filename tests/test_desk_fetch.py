@@ -206,6 +206,22 @@ with temp_root() as root, root.led().connect() as db:
     r.raises("caps: an image type is refused", lambda: documents.fetch_url(
         f"https://{SEC}/img", resolver=res, connector=conn), FetchError, "not text")
 
+# --- charset ---------------------------------------------------------------------
+PAGE = "<html><head><title>Café</title></head><body>Orders rose.</body></html>".encode("utf-8")
+for charset in ("utf8mb4", "none", "binary", "base64"):
+    for kind, body, text in (("text/html", PAGE, "Orders rose."), ("text/plain", b"Orders rose.", "Orders rose.")):
+        res, conn = _fake({"example.com": ["93.184.216.34"]})
+        conn.add("93.184.216.34", "/c", 200, body, {"Content-Type": f"{kind}; charset={charset}"})
+        try:
+            got = documents.fetch_url("https://example.com/c", resolver=res, connector=conn)["text"]
+        except LookupError as e:
+            got = f"LookupError: {e}"
+        r.eq(f"charset: {kind} with charset={charset} reads as UTF-8", got.strip(), text)
+res, conn = _fake({"example.com": ["93.184.216.34"]})
+conn.add("93.184.216.34", "/c", 200, "Café".encode("cp1252"), {"Content-Type": "text/plain; charset=windows-1252"})
+r.eq("charset: a known charset is still used",
+     documents.fetch_url("https://example.com/c", resolver=res, connector=conn)["text"], "Café")
+
 # --- store -----------------------------------------------------------------------
 with temp_root() as root, root.led().connect() as db:
     res, conn = _fake()
