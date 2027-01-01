@@ -17,7 +17,8 @@ import html as _html
 import json
 import math
 import re
-from datetime import datetime, timezone
+
+from lib.desk import store
 
 _DECISION_CAP = 600
 
@@ -190,22 +191,9 @@ def build_alert(model: dict) -> dict:
 
 # --- times -----------------------------------------------------------------------
 
-def _parse(ts):
-    if isinstance(ts, datetime):
-        return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
-    s = str(ts or "")
-    if s.endswith("Z"):
-        s = s[:-1] + "+00:00"
-    try:
-        dt = datetime.fromisoformat(s)
-    except ValueError:
-        return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-
-
 def _et(ts):
     from zoneinfo import ZoneInfo
-    dt = _parse(ts)
+    dt = store.parse_ts(ts)
     return dt.astimezone(ZoneInfo("America/New_York")) if dt else None
 
 

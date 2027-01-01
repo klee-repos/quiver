@@ -485,6 +485,14 @@ def parse_ts(value) -> Optional[datetime]:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def require_ts(value) -> datetime:
+    """``parse_ts`` for a time that must be there: ValueError for an empty or bad value."""
+    dt = parse_ts(value)
+    if dt is None:
+        raise ValueError(f"bad time {value!r}")
+    return dt
+
+
 def age_seconds(value, now: Optional[datetime] = None) -> Optional[float]:
     dt = parse_ts(value)
     if dt is None:
