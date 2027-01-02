@@ -593,7 +593,7 @@ def case_load_other():
 def case_seed_unquotable():
     """A name marked quotable: false is spot crypto, not the SEC company that has its symbol:
     the seed gives it no CIK, loads no filing for it and queues no deep dive."""
-    from desk_fakes import TEST_BOOK, seed_desk
+    from desk_fakes import TEST_BOOK, seams, seed_desk
 
     book = TEST_BOOK.replace("sleeve: Power, weight: 15, band: 5}", "sleeve: Power, weight: 15, band: 5, quotable: false}")
     with temp_root() as root:
@@ -605,6 +605,21 @@ def case_seed_unquotable():
         r.eq("seed unquotable: no filing loaded, and the seed is ok", (filings, out["ok"]), (0, True))
         r.eq("seed unquotable: loads and deep dives only the other holding",
              ([x["ticker"] for x in out["loaded"]], out["deep_dives"]), (["ANET"], ["ANET"]))
+        # The desk's and analyst's tool: their XBRL and filing tools answer "call load_company".
+        from lib.desk import tools
+        ctx = tools.ToolContext(role="analyst", runtime=None, secrets=None, led=root.led(), cfg=root.cfg(),
+                                seams=seams())
+        try:
+            tools.t_load_company(ctx, {"ticker": "ceg"})
+            why = None
+        except tools.ToolError as e:
+            why = str(e)
+        with root.led().connect() as conn:
+            comp = dict(conn.execute("SELECT cik, status FROM companies WHERE ticker='CEG'").fetchone())
+            filings = conn.execute("SELECT COUNT(*) FROM filings WHERE ticker='CEG'").fetchone()[0]
+        r.ok("seed unquotable: load_company is refused, and says why", why and "quotable: false" in why, why)
+        r.eq("seed unquotable: the tool gives it no CIK and no filing either",
+             (comp, filings), ({"cik": None, "status": "holding"}, 0))
 
 
 CASES = [case_seed_unquotable, case_ua, case_limiter, case_retry, case_broken_answer, case_broken_exhibit_index,
