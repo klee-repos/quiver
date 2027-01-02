@@ -1462,6 +1462,15 @@ def case_unreadable_amounts():
                 if refusal(lambda: sized(c, [{"ticker": "ANET", "sell_shares": 1, **kind}])) is None:
                     priced.append((price, kind.get("type", "market")))
         r.eq("amounts: no order takes a price that is not a number above 0", priced, [])
+        said = [refusal(lambda: sized(c, [{"ticker": "ANET", "sell_shares": 1, **kind}]))
+                for kind in ({"type": "limit", "limit_price": 0}, {"type": "stop", "stop_price": "abc"})]
+        r.eq("amounts: the refusal names the stock and the price", said,
+             ["ANET: limit_price is a price above 0", "ANET: stop_price is a price above 0"])
+        styles = [proposals._order_style(o, "ANET") for o in (
+            {"type": "limit", "limit_price": "0.123456", "stop_price": ""},
+            {"type": "stop", "stop_price": 12.3456, "limit_price": None})]
+        r.eq("amounts: an empty price is none; a price is rounded to cents, or 4 places under $1",
+             [(x["limit_price"], x["stop_price"]) for x in styles], [(0.1235, None), (None, 12.35)])
         whole = [v for v in (True, "all", None, "nan", 0) if refusal(lambda: owner_trade(c, ["ANET"], fraction=v)) is None]
         r.eq("amounts: fraction is 0.25, 0.5 or 1.0, and true is not 1.0", whole, [])
         b = sized(c, [{"ticker": "ANET", "target_weight": "10", "type": "limit", "limit_price": "160"}])

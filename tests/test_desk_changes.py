@@ -423,6 +423,15 @@ def case_thesis():
         taken = [(k, v) for k in ("buy_below", "trim_above") for v in (True, 0, -5, "nan", "inf", "abc", [1])
                  if refusal(lambda: propose(c, thesis("ANET", val, **{k: v}))) is None]
         r.eq("thesis: a price level that is not a number above 0 is refused", taken, [])
+        said = [refusal(lambda: propose(c, thesis("ANET", val, **{k: 0}))) for k in ("buy_below", "trim_above")]
+        r.eq("thesis: the refusal names the price level", said,
+             ["buy_below is a price above 0", "trim_above is a price above 0"])
+        with c.led.connect() as conn:
+            given = proposals.validate_change(conn, c.cfg, thesis("ANET", val, buy_below="", trim_above=None))
+            text = proposals.validate_change(conn, c.cfg, thesis("ANET", val, buy_below="0.123456"))
+        r.eq("thesis: an empty or absent price level takes the computed one",
+             (given["buy_below"], given["trim_above"]), (fv["buy_below"], fv["trim_above"]))
+        r.eq("thesis: a price level given as text is a number, not rounded", text["buy_below"], 0.123456)
         r.eq("thesis: SOXX is an ETF", c.one("SELECT kind FROM companies WHERE ticker='SOXX'")["kind"], "etf")
         confirm(c, thesis("SOXX", {"method": "price_levels", "reason": "an ETF has no fair value"}, buy_below=250.0))
         r.eq("thesis: an ETF price_levels thesis with buy_below arms it",

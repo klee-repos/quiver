@@ -71,11 +71,9 @@ def _order_style(o: dict, t: str) -> dict:
         raise ProposalError(f"{t}: good_till is day or cancelled")
 
     def price(key):
-        if o.get(key) in (None, ""):
+        v = _price(o.get(key), f"{t}: {key}")
+        if v is None:
             return None
-        v = _number(o.get(key))
-        if v is None or v <= 0:
-            raise ProposalError(f"{t}: {key} is a price above 0")
         return round(v, 2) if v >= 1 else round(v, 4)
 
     lim, stp = price("limit_price"), price("stop_price")
@@ -118,6 +116,16 @@ def _number(v) -> Optional[float]:
     """A finite number someone gave, also as text. True and False are not numbers."""
     x = None if isinstance(v, bool) else _f(v)
     return x if x is not None and math.isfinite(x) else None
+
+
+def _price(given, name: str) -> Optional[float]:
+    """A price someone may give: None when not given, else a number above 0."""
+    if given in (None, ""):
+        return None
+    v = _number(given)
+    if v is None or v <= 0:
+        raise ProposalError(f"{name} is a price above 0")
+    return v
 
 
 def kill_active(cfg: Config) -> bool:
@@ -1516,10 +1524,7 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
             raise ProposalError(str(e))
         levels = {}
         for k in ("buy_below", "trim_above"):
-            given = change.get(k)
-            price = _number(given)
-            if given not in (None, "") and (price is None or price <= 0):
-                raise ProposalError(f"{k} is a price above 0")
+            price = _price(change.get(k), k)
             if price is not None:
                 price_trigger(t)
             levels[k] = price if price is not None else fv.get(k)
