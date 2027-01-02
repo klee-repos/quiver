@@ -51,6 +51,7 @@ from telegrammar import Chat, Config, Lines, NextTurn, Toolbox, command, trace  
 from telegrammar.tools import Refuse, ToolDef  # noqa: E402
 
 from lib import errlog  # noqa: E402
+from lib.desk.agent import child_env  # noqa: E402  (the chat library's `claude` children get the desk's env)
 from lib.desk.outbox import render_model_text  # noqa: E402
 
 LONG_POLL_SEC = 5           # the getUpdates wait (Config.poll_s); the agenda is checked after each poll
@@ -845,12 +846,6 @@ class DeskTools(Toolbox):
 
 
 # --- the builder (run and ask) -----------------------------------------------------------
-
-def child_env(runtime) -> dict:
-    """``agent.child_env``: the chat library's `claude` children get the desk's env."""
-    from lib.desk import agent
-    return agent.child_env(runtime)
-
 
 class _Sink:
     """The bridge log as the telegrammar trace sink: every record is one JSON line."""
