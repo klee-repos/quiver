@@ -1524,6 +1524,17 @@ def case_unquotable():
         tickers = execution.snapshot_prepare(c.led, c.cfg)["tickers"]
         r.ok("unquotable: the snapshot does not ask the broker to quote it", "CEG" not in tickers and "ANET" in tickers,
              tickers)
+        ctx = tools.ToolContext(role="desk", runtime=None, secrets=None, led=c.led, cfg=c.cfg, yf_price_fn=px)
+        got = {q["ticker"]: q for q in tools.t_get_quotes(ctx, {"tickers": ["ceg", "ANET"]})["quotes"]}
+        r.ok("unquotable: the desk gets no quote for it, and is told why",
+             got["CEG"]["price"] is None and "quotable: false" in got["CEG"].get("error", "") and "CEG" not in px.asked,
+             got["CEG"])
+        r.eq("unquotable: the other name in the same call is still quoted", got["ANET"]["price"], 150.0)
+        c.snap(positions={"ANET": 2, "CEG": 1, "SGOV": 11}, quotes={"ANET": 150.0, "SGOV": 100.0})
+        r.eq("unquotable: a position the broker holds is still quoted",
+             tools.t_get_quotes(ctx, {"tickers": ["CEG"]})["quotes"][0]["price"], 300.0)
+        del px.asked[:]
+        c.snap(positions={"ANET": 2, "SGOV": 11}, quotes={"ANET": 150.0, "SGOV": 100.0})
         with c.led.connect() as conn:
             levels.upsert_level(conn, "CEG", "buy_below", 400.0, c.now(), armed=1)
             out = levels.check_levels(conn, now_dt=store.require_ts(c.now()), yf_price_fn=px)
