@@ -1506,7 +1506,7 @@ def case_unquotable():
         c.snap(positions={"ANET": 2, "SGOV": 11}, quotes={"ANET": 150.0, "SGOV": 100.0})
         with c.led.connect() as conn:
             conn.execute("UPDATE target_portfolio SET quotable=0 WHERE ticker='CEG'")
-        px = NoCEG({"ANET": 150.0, "CEG": 300.0})
+        px = NoCEG({"ANET": 150.0, "CEG": 300.0, "SPCX": 50.0})
         b = owner_trade(c, ["ANET", "CEG"], yf_price_fn=px)
         r.eq("unquotable: the other name still gets its leg", [l["ticker"] for l in b["legs"]], ["ANET"])
         r.eq("unquotable: the card says why it has none", [s for s in b["skipped"] if s["ticker"] == "CEG"],
@@ -1533,6 +1533,9 @@ def case_unquotable():
         c.snap(positions={"ANET": 2, "CEG": 1, "SGOV": 11}, quotes={"ANET": 150.0, "SGOV": 100.0})
         r.eq("unquotable: a position the broker holds is still quoted",
              tools.t_get_quotes(ctx, {"tickers": ["CEG"]})["quotes"][0]["price"], 300.0)
+        c.snap(positions={"SGOV": 11}, quotes={"SGOV": 100.0})
+        r.eq("unquotable: a name that is not held is still quoted, in the book or not",
+             [q["price"] for q in tools.t_get_quotes(ctx, {"tickers": ["ANET", "SPCX"]})["quotes"]], [150.0, 50.0])
         del px.asked[:]
         c.snap(positions={"ANET": 2, "SGOV": 11}, quotes={"ANET": 150.0, "SGOV": 100.0})
         with c.led.connect() as conn:
