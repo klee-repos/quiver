@@ -125,9 +125,12 @@ def snapshot_price(conn, ticker: str, now: datetime) -> tuple:
 def price_for(conn, ticker: str, now: datetime, yf_price_fn) -> tuple:
     """The sizing quote and the level quote: a fresh snapshot price, else the yfinance last
     price. ``(price, source)``."""
+    from lib.desk import store
     price, source = snapshot_price(conn, ticker, now)
     if price is not None:
         return price, source
+    if str(ticker).upper() in store.unpriced_tickers(conn):
+        return None, "unquotable"
     try:
         p = yf_price_fn(str(ticker).upper()) if yf_price_fn else None
     except Exception:  # noqa: BLE001 — a vendor error means no quote, never a guess

@@ -805,6 +805,8 @@ class Ledger:
                      h["status"], h["book"], 1 if h["quotable"] else 0,
                      h.get("proxy_ticker"), h["updated_at"]),
                 )
+                if not h["quotable"]:
+                    self._forget_sec_identity(c, h["ticker"])
             return gid
 
     def get_active_goal(self) -> Optional[dict]:
@@ -832,6 +834,14 @@ class Ledger:
                 (goal_id, sleeve, ticker, target_weight, band, status, book,
                  1 if quotable else 0, proxy_ticker, updated_at, entry_price_max),
             )
+            if not quotable:
+                self._forget_sec_identity(c, ticker)
+
+    @staticmethod
+    def _forget_sec_identity(c, ticker) -> None:
+        """A name the broker cannot quote is not the SEC company that has its symbol."""
+        c.execute("UPDATE companies SET name=NULL, cik=NULL, series_id=NULL WHERE ticker=?",
+                  (str(ticker).upper(),))
 
     def set_holding_status(self, goal_id: int, ticker: str, status: str, updated_at: str,
                            conn=None) -> None:

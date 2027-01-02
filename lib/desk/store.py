@@ -570,6 +570,14 @@ def unquotable_tickers(conn) -> set:
         "(SELECT id FROM strategy_goal WHERE status='active' ORDER BY id DESC LIMIT 1)")}
 
 
+def unpriced_tickers(conn) -> set:
+    """The names no public quote may be asked for by their bare symbol: marked
+    ``quotable: false`` and not held by the broker (a held symbol is the broker's own)."""
+    snap = latest_snapshot(conn)
+    held = loads(snap["positions_json"], {}) if snap else {}
+    return unquotable_tickers(conn) - {str(s).upper() for s in held or {}}
+
+
 def get_company(conn, ticker: str) -> Optional[dict]:
     row = conn.execute("SELECT * FROM companies WHERE ticker=?", (str(ticker).upper(),)).fetchone()
     return dict(row) if row else None
@@ -586,7 +594,10 @@ def filings_cik(conn, ticker: str) -> Optional[str]:
 def upsert_company(conn, *, ticker, kind, status, now, name=None, cik=None, series_id=None,
                    sleeve=None, status_reason=None) -> None:
     """Insert a company, or update its facts. An existing row keeps its status: only the
-    callers that own a status change (``set_company_status``) move it."""
+    callers that own a status change (``set_company_status``) move it. A name the broker
+    cannot quote gets no SEC identity: its symbol names something else there."""
+    if str(ticker).upper() in unquotable_tickers(conn):
+        name = cik = series_id = None
     conn.execute(
         "INSERT INTO companies (ticker, name, kind, cik, series_id, sleeve, status, status_reason, "
         "added_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(ticker) DO UPDATE SET "

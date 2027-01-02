@@ -170,6 +170,11 @@ def _check(metric: str) -> None:
         raise XbrlError(f"unknown metric '{metric}'; metrics are: {', '.join(list(CONCEPTS) + list(DERIVED))}")
 
 
+def _key(cik) -> str:
+    """The stored key of ``cik``. A company with no CIK (not an SEC filer) has no facts."""
+    return cik10(cik) if cik else ""
+
+
 def _resolve(conn, cik, pairs, unit: str):
     """Per period, the winning fact of the synonym list ``pairs`` in ``unit``.
 
@@ -182,7 +187,7 @@ def _resolve(conn, cik, pairs, unit: str):
     marks = ",".join("?" * len(names))
     rows = conn.execute(
         f"SELECT taxonomy, concept, unit, start_date, end_date, value, accession, fy, fp, filed, form "
-        f"FROM xbrl_facts WHERE cik=? AND concept IN ({marks})", (cik10(cik), *names)).fetchall()
+        f"FROM xbrl_facts WHERE cik=? AND concept IN ({marks})", (_key(cik), *names)).fetchall()
     rank = {p: i for i, p in enumerate(pairs)}
     rows = [r for r in rows if (r[0], r[1]) in rank
             and not str(r[10] or "").upper().startswith(SKIP_FORM_PREFIXES)]
@@ -415,7 +420,7 @@ def diluted_shares(conn, cik) -> Optional[dict]:
 def latest_accession(conn, cik) -> Optional[str]:
     """The accession of the latest filed report of a company (proxy forms skipped)."""
     rows = conn.execute("SELECT accession, form FROM xbrl_facts WHERE cik=? GROUP BY accession "
-                        "ORDER BY MAX(filed) DESC, accession DESC", (cik10(cik),)).fetchall()
+                        "ORDER BY MAX(filed) DESC, accession DESC", (_key(cik),)).fetchall()
     for acc, form in rows:
         if not str(form or "").upper().startswith(SKIP_FORM_PREFIXES):
             return acc

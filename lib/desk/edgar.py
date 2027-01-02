@@ -368,6 +368,8 @@ def resolve(conn, ticker: str) -> dict:
     t = str(ticker or "").strip().upper()
     if not t:
         raise UnknownTicker("empty ticker")
+    if t in store.unquotable_tickers(conn):
+        raise UnknownTicker(f"{t} is marked quotable: false, so its symbol is not an SEC listing")
     ov = conn.execute("SELECT * FROM sec_overrides WHERE ticker=?", (t,)).fetchone()
     row = _map_row(conn, t)
     if ov is not None:

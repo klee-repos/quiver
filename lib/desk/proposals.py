@@ -1520,9 +1520,14 @@ def validate_change(conn, cfg: Config, change: dict, *, now_dt=None) -> dict:
             price = _number(given)
             if given not in (None, "") and (price is None or price <= 0):
                 raise ProposalError(f"{k} is a price above 0")
+            if price is None:
+                price = valuation._level(val, k)
             if price is not None:
                 price_trigger(t)
-            levels[k] = price if price is not None else fv.get(k)
+            elif not (t in by and by[t]["quotable"] == 0):
+                price = fv.get(k)
+            # A name the broker cannot quote gets no default level: it would never fire.
+            levels[k] = price
         out.update(ticker=t, premise_link=str(change["premise_link"]), summary=str(change["summary"]),
                    drivers=list(change.get("drivers") or []), falsifiers=list(change.get("falsifiers") or []),
                    valuation=val, fair_value_low=fv.get("fair_value_low"),
@@ -1568,6 +1573,8 @@ def build_change(conn, cfg: Config, *, change: dict, rationale: str, evidence=No
         raise ProposalError("give a rationale of 280 characters or fewer")
     ev_items = evidence_items(evidence)
     norm = validate_change(conn, cfg, change, now_dt=now_dt)
+    # Confirm checks the stored card again. A card it would refuse is refused here instead.
+    validate_change(conn, cfg, norm, now_dt=now_dt)
     _session, close_dt = market.session_close_et(now_dt.astimezone(market.ET))
     payload = {"kind": "change", "change": norm}
     payload_json = store.canonical_json(payload)

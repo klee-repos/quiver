@@ -124,6 +124,9 @@ class ToolContext:
         return store.utc_now()
 
     def price(self, ticker):
+        with self.conn() as c:
+            if str(ticker).upper() in store.unpriced_tickers(c):
+                raise ToolError(f"{ticker}: {proposals.UNQUOTABLE}")
         fn = self.yf_price_fn or quotes.yf_last_price
         return fn(ticker)
 
@@ -236,13 +239,10 @@ def t_get_quotes(ctx: ToolContext, args: dict) -> dict:
     if not tickers or len(tickers) > 20:
         raise ToolError("give 1 to 20 tickers")
     with ctx.conn() as c:
-        held = (proposals.latest_snapshot(c) or {}).get("positions") or {}
-        # A name the plan marks quotable: false is not priced by its bare symbol, unless the
-        # broker holds it (then the symbol is the broker's own).
-        unquotable = store.unquotable_tickers(c) - {str(s).upper() for s in held}
+        unpriced = store.unpriced_tickers(c)
     out = []
     for t in tickers:
-        if t in unquotable:
+        if t in unpriced:
             out.append({"ticker": t, "price": None, "error": proposals.UNQUOTABLE})
             continue
         try:

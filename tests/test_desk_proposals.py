@@ -32,8 +32,8 @@ from desk_fakes import (TEST_BOOK, FakeClock, FakeConn, FakePrices, FakeResolver
                         SecFixtures, fx, fx_bytes, rh_snap_file, seams, seed_desk, snapshot, temp_root)
 
 from lib import market, notify, sizing
-from lib.desk import (agent, approvals, brief, documents, events, execution, findings, levels, news,
-                      outbox, proposals, store, tools)
+from lib.desk import (agent, approvals, brief, documents, edgar, events, execution, findings, levels, news,
+                      outbox, proposals, quotes, store, tools)
 from lib.desk import settings as desk_settings
 from lib.desk.proposals import ProposalError
 from lib.dataflows.yfinance_news import fetch_news_items
@@ -1563,12 +1563,96 @@ def case_unquotable():
                  "CEG" not in tick._book_tickers() and "ANET" in tick._book_tickers(), tick._book_tickers())
 
 
+def case_unquotable_every_door():
+    """No public quote, SEC company or price level for a quotable: false name, whichever path asks.
+    A card that Confirm would refuse is never made."""
+    class Rec(FakePrices):
+        asked = []
+
+        def __call__(self, t):
+            self.asked.append(t)
+            return super().__call__(t)
+
+    def identity(conn):
+        got = store.get_company(conn, "CEG")
+        return got["name"], got["cik"]
+
+    with case() as c:
+        c.snap(positions={"ANET": 2, "SGOV": 11}, quotes={"ANET": 150.0, "SGOV": 100.0})
+        px = Rec({"ANET": 150.0, "CEG": 300.0})
+        with c.led.connect() as conn:
+            store.upsert_company(conn, ticker="CEG", kind="company", status="holding", now=c.now(),
+                                 name="Constellation", cik="0001868275")
+            goal = proposals.active_goal(conn)
+            row = next(x for x in proposals.book_rows(conn, goal["id"]) if x["ticker"] == "CEG")
+        c.led.upsert_target_holding(goal_id=goal["id"], sleeve=row["sleeve"], ticker="CEG",
+                                    target_weight=row["target_weight"], band=row["band"], status="active",
+                                    book=row["book"], quotable=False, proxy_ticker=None, updated_at=c.now())
+        with c.led.connect() as conn:
+            r.eq("door: the mark removes the SEC company the name was given", identity(conn), (None, None))
+            store.upsert_company(conn, ticker="CEG", kind="company", status="holding", now=c.now(),
+                                 name="Constellation", cik="0001868275")
+            r.eq("door: a later write gives it none either", identity(conn), (None, None))
+            try:
+                edgar.resolve(conn, "ceg")
+                why = None
+            except edgar.UnknownTicker as e:
+                why = str(e)
+            r.ok("door: its symbol resolves to no SEC company", why and "quotable: false" in why, why)
+            got = quotes.price_for(conn, "CEG", store.require_ts(c.now()), px)
+            r.eq("door: no leg or level quote", (got, "CEG" in px.asked), ((None, "unquotable"), False))
+        ctx = tools.ToolContext(role="desk", runtime=None, secrets=None, led=c.led, cfg=c.cfg, yf_price_fn=px)
+        try:
+            ctx.price("CEG")
+            why = None
+        except tools.ToolError as e:
+            why = str(e)
+        r.ok("door: no tool price", why and "quotable: false" in why and "CEG" not in px.asked, why)
+
+        with c.led.connect() as conn:
+            doc = store.store_document(conn, kind="web", title="t", text="Revenue was 100 this year.",
+                                       now=c.now(), ticker="CEG")
+            fid = findings.record_finding(conn, ticker="CEG", kind="growth", claim="revenue", quote="Revenue was 100 this year.",
+                                          document_id=doc, created_by="analyst", now=c.now())
+        sc = {"metric_name": "revenue", "metric_value": 100, "multiple": 2, "finding_id": fid, "finding_ids": [fid]}
+        thesis = {"kind": "set_thesis", "ticker": "CEG", "premise_link": "p", "summary": "s",
+                  "valuation": {"method": "multiple", "scenarios": {"bear": sc, "base": sc, "bull": sc}}}
+        levels_only = {"method": "price_levels", "reason": "r"}
+        for label, change in (("on the card", dict(thesis, valuation=levels_only, buy_below=100)),
+                              ("in the valuation", dict(thesis, valuation=dict(levels_only, buy_below=100))),
+                              ("among the scenarios", dict(thesis, valuation=dict(levels_only,
+                                                                                  scenarios={"trim_above": 900})))):
+            with c.led.connect() as conn:
+                e = refusal(lambda: proposals.build_change(conn, c.cfg, change=change, rationale="x",
+                                                           created_by="desk"))
+            r.ok(f"door: a price level given {label} is refused when it is proposed",
+                 e is not None and "quotable: false" in e, e)
+        with c.led.transaction() as conn:
+            b = proposals.build_change(conn, c.cfg, change=thesis, rationale="x", created_by="desk")
+        r.eq("door: a thesis is proposed with its fair value and no default level",
+             (b["change"]["fair_value_base"], b["change"]["buy_below"], b["change"]["trim_above"]),
+             (200.0, None, None))
+        with c.led.transaction() as conn:
+            proposals.apply_change(c.led, conn, c.cfg, proposals.get_proposal(conn, b["proposal_id"]))
+        mid = c.owner_msg("set the CEG thesis")
+        with c.led.transaction() as conn:
+            proposals.apply_owner_change(c.led, conn, c.cfg, change=thesis, rationale="x", owner_message_id=mid,
+                                         turn_owner_ids=[mid], role="desk")
+        with c.led.connect() as conn:
+            r.eq("door: Confirm and the owner's own message store it the same way, with no level",
+                 ([x[0] for x in conn.execute("SELECT version FROM theses WHERE ticker='CEG' ORDER BY version")],
+                  levels.get_levels(conn, "CEG")), ([1, 2], []))
+        lad = tools.t_price_ladder(ctx, {"ticker": "CEG"})
+        r.ok("door: the price ladder of a name with no SEC company answers, without a bare-symbol price",
+             isinstance(lad, dict) and "CEG" not in px.asked, lad)
+
+
 CASES = [case_refuse, case_buy, case_sell, case_entry_max, case_order_scale, case_reserve, case_origin_event,
          case_anti_flip, case_origin_owner, case_supersede, case_expiry, case_card, case_drift, case_quote_source,
          case_verdict_table, case_desk_news, case_owner_quote, case_leg_end, case_requote_copy, case_owner_sized,
          case_owner_sized_requote, case_order_types, case_target_skips,
          case_styled_target, case_unreadable_amounts, case_unreadable_weights,
-         case_unquotable]
+         case_unquotable, case_unquotable_every_door]
 
 if __name__ == "__main__":
     for fn in CASES:
