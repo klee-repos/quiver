@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sys
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
@@ -199,6 +199,23 @@ def trading_days_after(day: str, n: int) -> list:
     start = datetime.fromisoformat(day).replace(tzinfo=ET) + timedelta(days=1)
     rows = sessions_between(start, start + timedelta(days=n * 2 + 10))
     return [d for d, _o, _c in rows][:n]
+
+
+def parse_ts(value) -> "datetime | None":
+    """Parse a stored time (``Z`` or ``+00:00`` or an ET offset) into an aware datetime.
+    A naive value counts as UTC. Returns None for an empty or bad value."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    s = str(value).strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 def fmt_et(dt: datetime) -> str:

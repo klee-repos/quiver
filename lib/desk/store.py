@@ -20,6 +20,8 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 
+from lib.market import parse_ts
+
 DESK_SCHEMA = """
 -- The research list: every company or fund the desk knows about.
 CREATE TABLE IF NOT EXISTS companies (
@@ -466,23 +468,6 @@ def iso(dt: datetime) -> str:
 
 def now_iso() -> str:
     return iso(utc_now())
-
-
-def parse_ts(value) -> Optional[datetime]:
-    """Parse a stored time (``Z`` or ``+00:00`` or an ET offset) into an aware datetime.
-    A naive value counts as UTC. Returns None for an empty or bad value."""
-    if value is None or value == "":
-        return None
-    if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-    s = str(value).strip()
-    if s.endswith("Z"):
-        s = s[:-1] + "+00:00"
-    try:
-        dt = datetime.fromisoformat(s)
-    except ValueError:
-        return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 def require_ts(value) -> datetime:

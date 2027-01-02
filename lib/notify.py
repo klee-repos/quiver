@@ -18,7 +18,7 @@ import json
 import math
 import re
 
-from lib.desk import store
+from lib import market
 
 _DECISION_CAP = 600
 
@@ -193,7 +193,7 @@ def build_alert(model: dict) -> dict:
 
 def _et(ts):
     from zoneinfo import ZoneInfo
-    dt = store.parse_ts(ts)
+    dt = market.parse_ts(ts)
     return dt.astimezone(ZoneInfo("America/New_York")) if dt else None
 
 
