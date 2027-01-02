@@ -23,6 +23,7 @@ import re
 from datetime import datetime
 from typing import Callable, Optional
 
+from lib import public_market
 from lib.desk import store as desk_store
 from lib.desk import xbrl
 
@@ -501,6 +502,8 @@ def price_ladder(conn, ticker: str, *, cik, price: Optional[float], price_source
     if price is None and row and row.get("price"):
         price, price_source = float(row["price"]), f"the metrics row of {row['as_of']}"
     if price is None or float(price) <= 0:
+        if t in desk_store.unpriced_tickers(conn):      # get_quotes and load_company refuse it too
+            raise ValuationError(f"no price for {t}: the broker cannot quote it (quotable: false)")
         raise ValuationError(f"no price for {t}: call get_quotes, or load_company to build its metrics")
     price = float(price)
     th = conn.execute("SELECT * FROM theses WHERE ticker=? ORDER BY version DESC LIMIT 1", (t,)).fetchone()
@@ -609,22 +612,19 @@ def price_ladder(conn, ticker: str, *, cik, price: Optional[float], price_source
 
 def yf_price(ticker: str) -> Optional[float]:
     """The yfinance last price (the live price)."""
-    import yfinance as yf
-    p = yf.Ticker(ticker).fast_info.get("lastPrice")
+    p = public_market.ticker(ticker).fast_info.get("lastPrice")
     return float(p) if p else None
 
 
 def yf_market_cap(ticker: str) -> Optional[float]:
     """The yfinance market cap: the fallback when a company has no dei shares fact."""
-    import yfinance as yf
-    mc = yf.Ticker(ticker).fast_info.get("marketCap")
+    mc = public_market.ticker(ticker).fast_info.get("marketCap")
     return float(mc) if mc else None
 
 
 def yf_next_earnings(ticker: str) -> Optional[str]:
     """The next earnings date from yfinance ``Ticker.calendar`` as ``YYYY-MM-DD``."""
-    import yfinance as yf
-    cal = yf.Ticker(ticker).calendar or {}
+    cal = public_market.ticker(ticker).calendar or {}
     dates = cal.get("Earnings Date") if isinstance(cal, dict) else None
     if not dates:
         return None

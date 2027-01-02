@@ -118,6 +118,8 @@ def fetch_transcript(conn, ticker: str, quarter: str, *, api_key: str, now, open
                        (ticker, quarter)).fetchone()
     if row:
         return {"state": "stored", "document_id": int(row[0]), "quarter": quarter, "cached": True}
+    if ticker in store.unpriced_tickers(conn):      # another company's calls carry that symbol
+        return {"state": "error", "quarter": quarter, "error": f"{ticker} is marked quotable: false"}
     if not api_key:
         return {"state": "no_key", "quarter": quarter}
     if not store.budget_take(conn, PROVIDER, budget_day(now_dt), DAILY_LIMIT):

@@ -2,9 +2,9 @@ import time
 import logging
 
 import pandas as pd
-import yfinance as yf
 from yfinance.exceptions import YFRateLimitError
 import os
+from lib import public_market
 from .config import get_config
 from .utils import safe_ticker_component
 
@@ -56,6 +56,7 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
     if not curr_date:
         # A NaT date would silently return an EMPTY frame (every row fails ``<= NaT``): raise.
         raise ValueError("load_ohlcv requires a curr_date (YYYY-MM-DD)")
+    public_market.check(symbol)      # before the cache, which may hold bars from before a mark
 
     config = get_config()
     curr_date_dt = pd.to_datetime(curr_date)
@@ -79,7 +80,7 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
     if os.path.exists(data_file):
         data = pd.read_csv(data_file, on_bad_lines="skip", encoding="utf-8")
     else:
-        data = yf_retry(lambda: yf.download(
+        data = yf_retry(lambda: public_market.download(
             symbol,
             start=start_str,
             end=end_str,

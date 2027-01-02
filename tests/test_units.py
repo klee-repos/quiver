@@ -1802,7 +1802,8 @@ def _fsynth(n, start_price=100.0, drift=0.5):
 # run_e2e.sh cds to the repo root, so an unisolated call writes into the real repo.
 _fcache = tempfile.mkdtemp(prefix="quiver-test-cache-")
 _forig_cache = _dfcfg.get_config()["data_cache_dir"]
-_forig_dl = _ssu.yf.download
+import yfinance as _yfin
+_forig_dl = _yfin.download
 _fdl = []
 
 
@@ -1821,7 +1822,7 @@ def _flast_dl():
 
 
 _dfcfg.set_config({"data_cache_dir": _fcache})
-_ssu.yf.download = _ffake_download
+_yfin.download = _ffake_download
 try:
     _ftoday = _fpd.Timestamp.today().normalize()
     _ftoday_s = _ftoday.strftime("%Y-%m-%d")
@@ -1880,19 +1881,19 @@ try:
         return _fpd.DataFrame(columns=["Date", "Open", "High", "Low", "Close", "Volume"])
 
     for _flabel, _fstub in (("no Date col", _fblip), ("with Date col (silent)", _fblip_dated)):
-        _ssu.yf.download = _fstub
+        _yfin.download = _fstub
         try:
             check_raises(f"fetch: empty download RAISES [{_flabel}]",
                          lambda: _ssu.load_ohlcv("BLIPX", "2022-03-01"), _fDUE)
             check(f"fetch: empty download writes NO cache file [{_flabel}]",
                   [f for f in os.listdir(_fcache) if f.startswith("BLIPX")], [])
         finally:
-            _ssu.yf.download = _ffake_download
+            _yfin.download = _ffake_download
     # ...and the very next healthy call must succeed, i.e. the blip left nothing behind.
     _fheal = _ssu.load_ohlcv("BLIPX", "2022-03-01")
     check_true("fetch: a healthy retry after a blip self-heals", len(_fheal) >= 1000)
 finally:
-    _ssu.yf.download = _forig_dl
+    _yfin.download = _forig_dl
     _dfcfg.set_config({"data_cache_dir": _forig_cache})
     _fsh.rmtree(_fcache, ignore_errors=True)
 check("fetch: cache dir restored", _dfcfg.get_config()["data_cache_dir"], _forig_cache)

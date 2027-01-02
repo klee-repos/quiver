@@ -33,6 +33,7 @@ SUITES=(
   "desk-findings|tests/test_desk_findings.py"  "desk-fetch|tests/test_desk_fetch.py"
   "desk-levels|tests/test_desk_levels.py"      "desk-events|tests/test_desk_events.py"
   "desk-proposals|tests/test_desk_proposals.py" "desk-changes|tests/test_desk_changes.py"
+  "public-market|tests/test_public_market.py"
   "desk-approvals|tests/test_desk_approvals.py" "desk-execution|tests/test_desk_execution.py"
   "broker-guard|tests/test_broker_guard.py"    "desk-agent-hook|tests/test_desk_agent_hook.py"
   "desk-tools-static|tests/test_desk_tools_static.py" "chat-bridge|tests/test_chat_bridge.py"

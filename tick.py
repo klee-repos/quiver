@@ -38,6 +38,7 @@ from lib import storage  # noqa: E402
 from lib import memory  # noqa: E402
 from lib import attribution  # noqa: E402 — read-only diagnostic
 from lib import errlog  # noqa: E402
+from lib import public_market  # noqa: E402
 from lib import fsutil  # noqa: E402
 from lib.desk import store  # noqa: E402
 from lib.factor_report import (FACTORS_SIDECAR, _capture_window_map, _capture_window_span,  # noqa: E402,F401
@@ -307,7 +308,6 @@ def cmd_factors_fetch(args) -> dict:
     try:
         import socket
         socket.setdefaulttimeout(15)
-        import yfinance as yf
 
         tickers = [t.strip().upper() for t in str(getattr(args, "tickers", "") or "").split(",") if t.strip()]
         if not tickers:
@@ -324,7 +324,7 @@ def cmd_factors_fetch(args) -> dict:
         series = {}
         for t in want:
             try:
-                hist = yf.Ticker(t).history(period=period, auto_adjust=True)
+                hist = public_market.ticker(t).history(period=period, auto_adjust=True)
             except Exception:  # noqa: BLE001
                 continue
             rows = _jsonable_series(hist)
@@ -407,11 +407,10 @@ def cmd_benchmark_fetch(args) -> dict:
     try:
         import socket
         socket.setdefaulttimeout(15)
-        import yfinance as yf
         import pandas_market_calendars as mcal
 
         period = str(getattr(args, "period", "") or "2y")
-        hist = yf.Ticker(bench).history(period=period, auto_adjust=False)
+        hist = public_market.ticker(bench).history(period=period, auto_adjust=False)
         series = {}
         for idx, row in hist.iterrows():
             try:
@@ -813,8 +812,7 @@ def _learn_history(ticker: str, start: str) -> dict:
     later dividend scales every earlier close by one factor, so a stored mark stays right.
     yfinance answers a network failure with an empty frame, so an empty answer raises: a
     failed fetch never voids a mark. ``BRK.B`` is ``BRK-B`` on Yahoo."""
-    import yfinance as yf
-    hist = yf.Ticker(str(ticker).replace(".", "-")).history(start=start, auto_adjust=True)
+    hist = public_market.ticker(str(ticker).replace(".", "-")).history(start=start, auto_adjust=True)
     out = {}
     for idx, row in hist.iterrows():
         try:

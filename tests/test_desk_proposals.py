@@ -32,8 +32,9 @@ from desk_fakes import (TEST_BOOK, FakeClock, FakeConn, FakePrices, FakeResolver
                         SecFixtures, fx, fx_bytes, rh_snap_file, seams, seed_desk, snapshot, temp_root)
 
 from lib import market, notify, sizing
+from lib.ledger import Ledger
 from lib.desk import (agent, approvals, brief, documents, edgar, events, execution, findings, levels, news,
-                      outbox, proposals, quotes, store, tools)
+                      outbox, proposals, quotes, store, tools, learning, transcripts, valuation)
 from lib.desk import settings as desk_settings
 from lib.desk.proposals import ProposalError
 from lib.dataflows.yfinance_news import fetch_news_items
@@ -1642,9 +1643,76 @@ def case_unquotable_every_door():
             r.eq("door: Confirm and the owner's own message store it the same way, with no level",
                  ([x[0] for x in conn.execute("SELECT version FROM theses WHERE ticker='CEG' ORDER BY version")],
                   levels.get_levels(conn, "CEG")), ([1, 2], []))
-        lad = tools.t_price_ladder(ctx, {"ticker": "CEG"})
-        r.ok("door: the price ladder of a name with no SEC company answers, without a bare-symbol price",
-             isinstance(lad, dict) and "CEG" not in px.asked, lad)
+        try:
+            tools.t_price_ladder(ctx, {"ticker": "CEG"})
+            why = None
+        except tools.ToolError as e:
+            why = str(e)
+        r.ok("door: the price ladder says it has no price for it",
+             why and "quotable: false" in why and "CEG" not in px.asked, why)
+
+        # The downloads themselves: whatever calls them, the gate refuses the symbol.
+        import yfinance
+        real = (yfinance.Ticker, yfinance.download, yfinance.Search)
+        sent = []
+
+        def seen(symbol, *_a, **_k):
+            sent.append(symbol)
+            raise RuntimeError("the network")
+
+        yfinance.Ticker = yfinance.download = yfinance.Search = seen
+        try:
+            for label, call in (("technicals", lambda: tools.t_get_technicals(ctx, {"ticker": "CEG"})),
+                                ("the last price", lambda: quotes.yf_last_price("ceg")),
+                                ("the market cap", lambda: valuation.yf_market_cap("CEG")),
+                                ("the earnings date", lambda: valuation.yf_next_earnings("CEG")),
+                                ("the news", lambda: fetch_news_items("CEG"))):
+                try:
+                    call()
+                    why = "it answered"
+                except Exception as e:  # noqa: BLE001 — what is said is the point
+                    why = str(e)
+                r.ok(f"door: {label} is not downloaded", "quotable: false" in why and not sent, (why, sent))
+            c.snap(positions={"ANET": 2, "SGOV": 11, "CEG": 1}, quotes={"ANET": 150.0, "SGOV": 100.0})
+            try:
+                quotes.yf_last_price("CEG")
+            except RuntimeError:
+                pass
+            r.eq("door: a symbol the broker holds is its own, and is downloaded", sent, ["CEG"])
+            c.snap(positions={"ANET": 2, "SGOV": 11}, quotes={"ANET": 150.0, "SGOV": 100.0})
+        finally:
+            yfinance.Ticker, yfinance.download, yfinance.Search = real
+
+        with c.led.connect() as conn:
+            got = transcripts.fetch_transcript(conn, "CEG", "2026Q2", api_key="k", now=c.now(),
+                                               opener=lambda *a, **k: sent.append("transcript"))
+            r.eq("door: no transcript is asked for by its symbol", (got["state"], "transcript" in sent), ("error", False))
+
+        # A call on it can never be graded, so none is written and none is fetched.
+        with c.led.transaction() as conn:
+            try:
+                learning.record_forecast(conn, source="proposal", ticker="CEG", p_beat=0.6, stance=1,
+                                         made_at=store.require_ts(c.now()), created_by="desk", reason="r",
+                                         horizon_days=90)
+                why = None
+            except learning.ForecastError as e:
+                why = str(e)
+            r.ok("door: no forecast on it", why and "quotable: false" in why, why)
+            conn.execute("INSERT INTO forecasts (source, ticker, benchmark, stance, horizon_days, made_at, "
+                         "start_session, due_date, created_by, reason, lesson_ids) VALUES "
+                         "('proposal','CEG','SPY',1,90,'2026-01-02T00:00:00Z','2026-01-02','2026-04-02','desk','r','[]')")
+            r.eq("door: an earlier forecast on it waits without a download",
+                 learning.tickers_due(conn, "2026-12-01").get("CEG"), None)
+
+        # A book marked before the mark removed anything is cleared when it is opened.
+        with c.led.connect() as conn:
+            conn.execute("UPDATE companies SET name='Constellation', cik='0001868275' WHERE ticker='CEG'")
+            conn.execute("INSERT INTO metrics (ticker, as_of, price, metrics_json) VALUES "
+                         "('CEG','2026-01-02',31.25,'{}')")
+        Ledger(c.led.db_path)
+        with c.led.connect() as conn:
+            r.eq("door: opening the book removes the identity and the figures",
+                 (identity(conn), valuation.latest_metrics(conn, "CEG")), ((None, None), None))
 
 
 CASES = [case_refuse, case_buy, case_sell, case_entry_max, case_order_scale, case_reserve, case_origin_event,

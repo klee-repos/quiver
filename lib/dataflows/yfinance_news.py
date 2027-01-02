@@ -7,8 +7,9 @@ source: ``yf.Ticker(t).get_news()`` can return an empty list.
 
 from typing import Optional
 
-import yfinance as yf
 from datetime import datetime, timezone
+
+from lib import public_market
 
 from .config import get_config
 from .stockstats_utils import yf_retry
@@ -75,11 +76,11 @@ def _related_tickers(article: dict) -> list:
 
 
 def _default_search(ticker: str, count: int) -> list:
-    return list(yf.Search(ticker, news_count=count, raise_errors=True).news or [])
+    return list(public_market.search(ticker, news_count=count, raise_errors=True).news or [])
 
 
 def _default_ticker_news(ticker: str, count: int) -> list:
-    return list(yf.Ticker(ticker).get_news(count=count) or [])
+    return list(public_market.ticker(ticker).get_news(count=count) or [])
 
 
 def fetch_news_items(ticker: str, limit: Optional[int] = None, *, search_fn=None,

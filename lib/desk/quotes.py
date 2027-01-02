@@ -143,5 +143,5 @@ def price_for(conn, ticker: str, now: datetime, yf_price_fn) -> tuple:
 
 def yf_last_price(ticker: str) -> Optional[float]:
     """The production yfinance seam: ``fast_info['last_price']``."""
-    import yfinance as yf
-    return float(yf.Ticker(ticker).fast_info["last_price"])
+    from lib import public_market
+    return float(public_market.ticker(ticker).fast_info["last_price"])

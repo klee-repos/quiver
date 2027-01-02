@@ -19,7 +19,7 @@ import re
 import xml.etree.ElementTree as ET
 from typing import Callable, Optional
 
-from lib import market
+from lib import market, public_market
 from lib.desk import edgar, store
 
 NPORT_FORM = "NPORT-P"
@@ -363,8 +363,7 @@ def refresh_nport(conn, client, *, fund: str, cik=None, series_id: str, now: str
 
 
 def _default_top(fund: str):
-    import yfinance as yf
-    return yf.Ticker(fund).funds_data
+    return public_market.ticker(fund).funds_data
 
 
 def _as_of_day(now) -> str:

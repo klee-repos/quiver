@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from lib import public_market
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS day_baseline (
     trade_date      TEXT PRIMARY KEY,
@@ -302,6 +304,7 @@ class Ledger:
         self.db_path = str(db_path)
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self.ensure_schema()
+        public_market.use_book(self.db_path)      # its plan says which symbols are not public
 
     @contextmanager
     def _conn(self):
@@ -358,6 +361,9 @@ class Ledger:
             self._migrate_outcomes(c)
             self._migrate_target_portfolio(c)
             store.ensure_desk_schema(c)
+            # A name marked before the marking removed these still has them.
+            for ticker in store.unquotable_tickers(c):
+                self._forget_public_identity(c, ticker)
 
     @staticmethod
     def _migrate_decisions(c) -> None:
@@ -806,7 +812,7 @@ class Ledger:
                      h.get("proxy_ticker"), h["updated_at"]),
                 )
                 if not h["quotable"]:
-                    self._forget_sec_identity(c, h["ticker"])
+                    self._forget_public_identity(c, h["ticker"])
             return gid
 
     def get_active_goal(self) -> Optional[dict]:
@@ -835,13 +841,15 @@ class Ledger:
                  1 if quotable else 0, proxy_ticker, updated_at, entry_price_max),
             )
             if not quotable:
-                self._forget_sec_identity(c, ticker)
+                self._forget_public_identity(c, ticker)
 
     @staticmethod
-    def _forget_sec_identity(c, ticker) -> None:
-        """A name the broker cannot quote is not the SEC company that has its symbol."""
-        c.execute("UPDATE companies SET name=NULL, cik=NULL, series_id=NULL WHERE ticker=?",
-                  (str(ticker).upper(),))
+    def _forget_public_identity(c, ticker) -> None:
+        """A name the broker cannot quote is not the SEC company that has its symbol, and the
+        figures worked out under that symbol are another security's."""
+        t = str(ticker).upper()
+        c.execute("UPDATE companies SET name=NULL, cik=NULL, series_id=NULL WHERE ticker=?", (t,))
+        c.execute("DELETE FROM metrics WHERE ticker=?", (t,))
 
     def set_holding_status(self, goal_id: int, ticker: str, status: str, updated_at: str,
                            conn=None) -> None:

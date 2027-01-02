@@ -167,6 +167,8 @@ def record_forecast(conn, *, source: str, ticker: str, p_beat, stance: int, made
         raise ForecastError("a forecast needs a ticker")
     if t == benchmark:
         raise ForecastError(f"{t} is the benchmark; a forecast against itself means nothing")
+    if t in store.unpriced_tickers(conn):
+        raise ForecastError(f"{t}: the broker cannot quote it (quotable: false), so the call cannot be graded")
     if source not in ("verdict", "deep_dive", "proposal"):
         raise ForecastError(f"unknown forecast source {source!r}")
     if stance not in (-1, 0, 1):
@@ -211,9 +213,13 @@ def open_forecasts(conn, final_through: str) -> list:
 
 
 def tickers_due(conn, final_through: str) -> dict:
-    """``{ticker: earliest start session}`` for every name and benchmark with a due mark."""
+    """``{ticker: earliest start session}`` for every name and benchmark with a due mark. A
+    name with no public symbol is not fetched: its calls wait."""
     out = {}
+    unpriced = store.unpriced_tickers(conn)
     for fc in open_forecasts(conn, final_through):
+        if fc["ticker"] in unpriced:
+            continue
         for t in (fc["ticker"], fc["benchmark"]):
             if t not in out or fc["start_session"] < out[t]:
                 out[t] = fc["start_session"]
