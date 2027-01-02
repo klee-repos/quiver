@@ -21,7 +21,7 @@ if str(_REPO) not in sys.path:
 
 from lib import notify, telegram  # noqa: E402
 from lib.config import load_config  # noqa: E402
-from lib.desk import store  # noqa: E402
+from lib.desk.store import touch_trigger  # noqa: E402,F401  (the runners call rc.touch_trigger)
 
 ROOT = Path(os.environ.get("QUIVER_ROOT") or _REPO)
 VENV_PY = os.environ.get("QUIVER_PYTHON", str(_REPO / ".venv" / "bin" / "python"))
@@ -162,8 +162,3 @@ def _orchestrator_reason(stdout):
     if not reason:
         return None
     return " ".join(reason.split())[:300]
-
-
-def touch_trigger(root: Path, name: str, now_iso: str) -> None:
-    """``store.touch_trigger`` stamped with the caller's time."""
-    store.touch_trigger(root, name, now_iso)
