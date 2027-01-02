@@ -620,6 +620,9 @@ def case_seed_unquotable():
         r.ok("seed unquotable: load_company is refused, and says why", why and "quotable: false" in why, why)
         r.eq("seed unquotable: the tool gives it no CIK and no filing either",
              (comp, filings), ({"cik": None, "status": "holding"}, 0))
+        got = tools.t_load_company(ctx, {"ticker": "SPCX"})
+        r.ok("seed unquotable: load_company still loads a name the broker can quote",
+             bool(got["cik"]) and got["status"] == "candidate", got)
 
 
 CASES = [case_seed_unquotable, case_ua, case_limiter, case_retry, case_broken_answer, case_broken_exhibit_index,
