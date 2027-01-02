@@ -235,8 +235,16 @@ def t_get_quotes(ctx: ToolContext, args: dict) -> dict:
     tickers = [_ticker(t) for t in (args.get("tickers") or [])]
     if not tickers or len(tickers) > 20:
         raise ToolError("give 1 to 20 tickers")
+    with ctx.conn() as c:
+        held = (proposals.latest_snapshot(c) or {}).get("positions") or {}
+        # A name the plan marks quotable: false is not priced by its bare symbol, unless the
+        # broker holds it (then the symbol is the broker's own).
+        unquotable = store.unquotable_tickers(c) - {str(s).upper() for s in held}
     out = []
     for t in tickers:
+        if t in unquotable:
+            out.append({"ticker": t, "price": None, "error": proposals.UNQUOTABLE})
+            continue
         try:
             out.append({"ticker": t, "price": float(ctx.price(t)), "source": "yfinance",
                         "at": store.now_iso()})
