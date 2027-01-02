@@ -685,6 +685,11 @@ def t_load_company(ctx: ToolContext, args: dict) -> dict:
     t = _ticker(args.get("ticker"))
     if ctx.seams is None or ctx.seams.client is None:
         raise ToolError("SEC access is not configured")
+    with ctx.conn() as c:
+        # As in desk-seed: the SEC company that has this symbol is a different one.
+        if t in store.unquotable_tickers(c):
+            raise ToolError(f"{t}: {proposals.UNQUOTABLE}, so its symbol is not an SEC listing; "
+                            "there are no filings to load")
     try:
         return events.load_company(ctx.led, t, settings=ctx.settings(), seams=ctx.seams, status="candidate")
     except edgar.UnknownTicker:
