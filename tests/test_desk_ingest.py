@@ -625,7 +625,26 @@ def case_seed_unquotable():
              bool(got["cik"]) and got["status"] == "candidate", got)
 
 
-CASES = [case_seed_unquotable, case_ua, case_limiter, case_retry, case_broken_answer, case_broken_exhibit_index,
+def case_seed_placeholder_company():
+    """A name SEC does not list and a name marked quotable: false get the same bare company
+    row: no CIK, no series and no name."""
+    from desk_fakes import TEST_BOOK, seed_desk
+
+    bare = {"kind": "company", "cik": None, "series_id": None, "name": None, "status": "holding",
+            "status_reason": "in the seeded book"}
+    books = {"ZZZZ": TEST_BOOK.replace("CEG", "ZZZZ"),
+             "CEG": TEST_BOOK.replace("sleeve: Power, weight: 15, band: 5}",
+                                      "sleeve: Power, weight: 15, band: 5, quotable: false}")}
+    for ticker, book in books.items():
+        with temp_root() as root:
+            seed_desk(root, book=book, load=False)
+            with root.led().connect() as conn:
+                comp = dict(conn.execute("SELECT kind, cik, series_id, name, status, status_reason FROM companies "
+                                         "WHERE ticker=?", (ticker,)).fetchone())
+            r.eq(f"seed placeholder: {ticker}", comp, bare)
+
+
+CASES = [case_seed_unquotable, case_seed_placeholder_company, case_ua, case_limiter, case_retry, case_broken_answer, case_broken_exhibit_index,
          case_blocked, case_map, case_resolve,
          case_load_anet, case_load_again, case_load_other]
 

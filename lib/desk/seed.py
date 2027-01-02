@@ -102,6 +102,7 @@ def desk_seed(led, cfg, *, root: Path, run_strategy_set, seams=None, send=None,
     added = 0
     # A name the broker cannot quote is not an SEC listing: its symbol names something else.
     unquotable = {str(r["ticker"]).upper() for r in rows if r.get("quotable") == 0}
+    unlisted = {"kind": "company", "cik": None, "series_id": None, "title": None}
     with led.connect() as conn:
         for r in rows:
             t = str(r["ticker"]).upper()
@@ -110,11 +111,9 @@ def desk_seed(led, cfg, *, root: Path, run_strategy_set, seams=None, send=None,
                     store.set_company_status(conn, t, "holding", "in the seeded book", now)
                 continue
             try:
-                if t in unquotable:
-                    raise edgar.UnknownTicker(t)
-                ent = edgar.resolve(conn, t)
+                ent = unlisted if t in unquotable else edgar.resolve(conn, t)
             except edgar.UnknownTicker:
-                ent = {"kind": "company", "cik": None, "series_id": None, "title": None}
+                ent = unlisted
             store.upsert_company(conn, ticker=t, kind=ent["kind"], status="holding", now=now,
                                  name=ent.get("title"), cik=ent.get("cik"), series_id=ent.get("series_id"),
                                  sleeve=r.get("sleeve"), status_reason="in the seeded book")
