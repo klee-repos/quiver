@@ -199,9 +199,10 @@ def _stored(conn, cik) -> set:
 def _followed(conn, cik) -> bool:
     """Whether the sweep already follows this company, under any of its tickers."""
     marks = ",".join("?" for _ in SWEPT_STATUSES)
-    return any(_stored(conn, cik) for _ in conn.execute(
+    swept = conn.execute(
         f"SELECT 1 FROM companies WHERE cik=? AND kind NOT IN ('etf','cash') AND status IN ({marks}) LIMIT 1",
-        (cik, *SWEPT_STATUSES)))
+        (cik, *SWEPT_STATUSES)).fetchone()
+    return swept is not None and bool(_stored(conn, cik))
 
 
 def load_company(led, ticker: str, *, settings: dict, seams: Seams, status: str = "candidate",

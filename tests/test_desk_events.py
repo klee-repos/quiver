@@ -856,6 +856,33 @@ def case_share_class_not_held():
         clock.unpin()
 
 
+def case_load_follows_only_a_swept_company_with_filings():
+    """Loading stores what is new as baseline unless the sweep follows the company: it has
+    filing rows and its status is one the sweep reads."""
+    clock = FakeClock(NOW).pin_market()
+    try:
+        with temp_root() as root:
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            with led.connect() as conn:
+                store.set_company_status(conn, "ANET", "dropped", "owner dropped it", NOW)
+            r.eq("followed: a company the sweep skips gets its new filings as baseline",
+                 load(root, led, "ANET")["filings"], 3)
+        with temp_root() as root:
+            seed_desk(root, opener=Routes(drop=anet_drop()))
+            led = root.led()
+            r.eq("followed: a swept company with filing rows gets no row from a load",
+                 load(root, led, "ANET")["filings"], 0)
+            with led.connect() as conn:
+                conn.execute("DELETE FROM filings WHERE cik=?", (ANET_CIK,))
+            r.ok("followed: a swept company with no filing row gets baseline rows",
+                 load(root, led, "ANET")["filings"] > 3)
+            r.eq("followed: and they are all baseline",
+                 q(led, "SELECT DISTINCT tier FROM filings WHERE cik=?", ANET_CIK), [("baseline",)])
+    finally:
+        clock.unpin()
+
+
 class Failing(Routes):
     """``Routes``, but every URL ``fails(url)`` picks answers ``status``."""
 
@@ -919,7 +946,7 @@ def case_seed_retries_a_failed_load():
 
 
 CASES = [case_seed_retries_a_failed_load, case_share_class_loaded_after_the_holding, case_share_class_stored_the_filings,
-         case_share_class_lookups, case_share_class_not_held, case_dedup, case_holding, case_lookthrough, case_others, case_queue, case_queue_news_group,
+         case_share_class_lookups, case_share_class_not_held, case_load_follows_only_a_swept_company_with_filings, case_dedup, case_holding, case_lookthrough, case_others, case_queue, case_queue_news_group,
          case_companyfacts_down, case_corrupt_gzip,
          case_nport_not_xml, case_nport_other_error]
 
